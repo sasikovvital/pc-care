@@ -32,6 +32,21 @@ public final class InstallWatcher {
     private static final long FRESH_FILE_MS = 7L * 24 * 60 * 60 * 1000;
     /** Пользователь одобрил установку в систему: пропускаем только этот конкретный установщик, а не все процессы. */
     private static volatile String approvedInstallerPath = null;
+    /** Уже отслеживаемые пути: не запускаем параллельное отслеживание одного и того же установщика. */
+    private static final Set<String> TRACKING_PATHS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Сведения об установщике, снятые в момент обнаружения (процесс может успеть завершиться). */
+    private static final class Detected {
+        final ProcessHandle ph;
+        final String path, cmdline, name;
+
+        Detected(ProcessHandle ph, String path, String cmdline, String name) {
+            this.ph = ph;
+            this.path = path == null ? "" : path;
+            this.cmdline = cmdline == null ? "" : cmdline;
+            this.name = name == null ? "" : name;
+        }
+    }
 
     private static Path settingsFile() {
         return AppData.dataDir().resolve("settings.properties");
@@ -138,6 +153,22 @@ public final class InstallWatcher {
         } catch (Exception ignored) {}
     }
 
+    private static String fileNameOf(String path) {
+        if (path == null || path.isBlank()) return "";
+        try {
+            Path p = Path.of(path);
+            if (p.getFileName() != null) return p.getFileName().toString();
+        } catch (Exception ignored) {}
+        int i = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+        return i >= 0 && i + 1 < path.length() ? path.substring(i + 1) : path;
+    }
+
+    private static String normKey(String path) {
+        if (path == null || path.isBlank()) return "";
+        try { return Path.of(path).toAbsolutePath().normalize().toString().toLowerCase(Locale.ROOT); }
+        catch (Exception e) { return path.trim().toLowerCase(Locale.ROOT); }
+    }
+
     private static void loop() {
         Set<Long> seen = new HashSet<>();
         markAllSeen(seen);
@@ -152,23 +183,34 @@ public final class InstallWatcher {
                     markAllSeen(seen);
                     continue;
                 }
-                List<ProcessHandle> fresh = new ArrayList<>();
+                List<Detected> fresh = new ArrayList<>();
                 for (ProcessHandle ph : ProcessHandle.allProcesses().toList()) {
                     long pid = ph.pid();
-                    if (seen.add(pid) && isInstaller(ph)) fresh.add(ph);
-                }
-                for (ProcessHandle ph : fresh) {
+                    if (!seen.add(pid)) continue;
+                    if (!isInstaller(ph)) continue;
+                    // Снимаем путь/командную строку сразу: короткоживущий процесс может исчезнуть до track().
+                    String cmd = "", full = "";
                     try {
-                        if (!isApprovedInstaller(ph)) {
-                            if (autoSandboxEnabled()) {
-                                if (!isBoxProcess(ph.pid())) interceptToSandbox(ph);
-                            } else {
-                                track(ph);
-                            }
+                        cmd = ph.info().command().orElse("");
+                        full = ph.info().commandLine().orElse(cmd);
+                    } catch (Throwable ignored) {}
+                    if (cmd.isBlank()) continue; // без пути это ложное/неуловимое срабатывание — не показываем пустое уведомление
+                    String name = fileNameOf(cmd);
+                    if (name.isBlank()) continue;
+                    fresh.add(new Detected(ph, cmd, full, name));
+                }
+                for (Detected d : fresh) {
+                    try {
+                        if (BlockedPrograms.isBlocked(d.path) || AllowedPrograms.isAllowed(d.path)) continue;
+                        if (isApprovedInstaller(d.ph)) continue;
+                        if (autoSandboxEnabled()) {
+                            if (!isBoxProcess(d.ph.pid())) interceptToSandbox(d.ph, d);
+                        } else {
+                            trackOnce(d);
                         }
                     } catch (Throwable ignored) {}
-                    markAllSeen(seen);
                 }
+                markAllSeen(seen);
             } catch (Throwable ignored) {}
         }
     }
@@ -199,6 +241,8 @@ public final class InstallWatcher {
             if (base.equals("multitool.exe") || low.contains("\\programs\\multitool\\")) return false;
             // Пользователь нажал «Разрешить и больше не спрашивать» — пропускаем такую программу
             if (AllowedPrograms.isAllowed(exe)) return false;
+            // Пользователь заблокировал программу из уведомления — больше не показываем и не отслеживаем
+            if (BlockedPrograms.isBlocked(exe)) return false;
 
             // MSI-установщик: сам msiexec.exe системный, но /i запускает установку
             if (base.equals("msiexec.exe")) {
@@ -305,19 +349,18 @@ public final class InstallWatcher {
     }
 
     /** Авто-перехват: остановить подозрительную программу/установщик и отправить копию в PCCareSandbox. */
-    private static void interceptToSandbox(ProcessHandle ph) {
+    private static void interceptToSandbox(ProcessHandle ph, Detected d) {
         if (isApprovedInstaller(ph)) return;
         long pid = ph.pid();
-        String cmd = ph.info().command().orElse("");
-        String base = cmd;
-        try { Path p = Path.of(cmd); if (p.getFileName() != null) base = p.getFileName().toString(); } catch (Exception ignored) {}
+        String cmd = d.path;
+        String base = d.name;
         if (!SandboxBridge.sandboxieAvailable() || cmd.isEmpty()) {
-            track(ph);
+            trackOnce(d);
             return;
         }
         try {
-            if (!Files.isRegularFile(Path.of(cmd))) { track(ph); return; }
-        } catch (Exception e) { track(ph); return; }
+            if (!Files.isRegularFile(Path.of(cmd))) { trackOnce(d); return; }
+        } catch (Exception e) { trackOnce(d); return; }
         if (isBoxProcess(pid)) return;
 
         AppData.history("Авто-песочница: перехвачена программа " + base + " (PID " + pid + ") — остановка и запуск в PCCareSandbox");
@@ -325,7 +368,7 @@ public final class InstallWatcher {
         if (!killed) {
             AppData.history("Авто-песочница: не удалось остановить " + base + " (PID " + pid + ") — нужны права администратора; включаю обычное отслеживание");
             TraySupport.danger("не удалось остановить " + base);
-            track(ph);
+            trackOnce(d);
             return;
         }
         if (!SANDBOX_QUEUE.contains(cmd)) SANDBOX_QUEUE.add(cmd);
@@ -369,24 +412,43 @@ public final class InstallWatcher {
         return !ph.isAlive();
     }
 
-    private static void track(ProcessHandle ph) {
+    private static void trackOnce(Detected d) {
+        if (d == null || d.path.isBlank()) return;
+        String key = normKey(d.path);
+        if (key.isEmpty() || !TRACKING_PATHS.add(key)) return;
+        try {
+            track(d.ph, d.path, d.cmdline, d.name);
+        } finally {
+            TRACKING_PATHS.remove(key);
+        }
+    }
+
+    private static void track(ProcessHandle ph, String cmd, String cmdline, String base) {
+        if (cmd == null || cmd.isBlank()) return;
+        if (base == null || base.isBlank()) base = fileNameOf(cmd);
+        if (base.isBlank()) return;
         long pid = ph.pid();
-        String cmd = ph.info().command().orElse("");
-        String base = cmd;
-        try { Path p = Path.of(cmd); if (p.getFileName() != null) base = p.getFileName().toString(); } catch (Exception ignored) {}
         TraySupport.beginBusy("установка: " + base);
         try {
-            AppData.history("Автоперехват установки: обнаружен установщик " + base + " (PID " + pid + ")");
-            Toasts.warn("Обнаружен установщик", base + " — PC Care отслеживает установку…");
+            AppData.history("Автоперехват установки: обнаружен установщик " + base + " (PID " + pid + "): " + cmd);
+            // Одно уведомление на файл; клик открывает окно с описанием процесса и выбором действия.
+            InstallerAlert.toast(InstallerAlert.capture(pid, cmd, base, cmdline));
             // снимок «до» делается в момент обнаружения установщика (установщик уже стартовал)
             InstallTracker.Snapshot before = InstallTracker.capture();
             try { ph.onExit().get(40, TimeUnit.MINUTES); } catch (Exception ignored) {}
+            boolean decided = BlockedPrograms.isBlocked(cmd) || AllowedPrograms.isAllowed(cmd);
             InstallTracker.Record rec = null;
-            for (int i = 0; i < 5; i++) {
-                try { Thread.sleep(i == 0 ? 4000 : 3000); } catch (InterruptedException ignored) {}
-                InstallTracker.Snapshot after = InstallTracker.capture();
-                rec = InstallTracker.diff(before, after, cmd, base);
-                if (!InstallTracker.isEmpty(rec)) break;
+            if (!decided) {
+                for (int i = 0; i < 5; i++) {
+                    try { Thread.sleep(i == 0 ? 4000 : 3000); } catch (InterruptedException ignored) {}
+                    InstallTracker.Snapshot after = InstallTracker.capture();
+                    rec = InstallTracker.diff(before, after, cmd, base);
+                    if (!InstallTracker.isEmpty(rec)) break;
+                }
+            }
+            if (decided) {
+                AppData.history("Автоперехват установки: " + base + " — пользователь выбрал действие, дальнейшие уведомления отключены");
+                return;
             }
             if (rec == null || InstallTracker.isEmpty(rec)) {
                 AppData.history("Автоперехват установки: " + base + " завершился без заметных изменений");

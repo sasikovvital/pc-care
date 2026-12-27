@@ -127,9 +127,10 @@ public final class AllowedPrograms {
         try { save(list); } catch (Exception ignored) {}
     }
 
-    /** Проверяет, разрешена ли программа: по точному пути или по SHA-256 (переименованная копия). */
+    /** Проверяет, разрешена ли программа: встроенный список, точный путь или SHA-256 (переименованная копия). */
     public static boolean isAllowed(Path exe) {
         if (exe == null) return false;
+        if (SafeProcesses.isTrusted(exe)) return true;
         String norm;
         try { norm = exe.toAbsolutePath().normalize().toString().toLowerCase(Locale.ROOT); }
         catch (Exception e) { return false; }

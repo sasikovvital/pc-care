@@ -252,11 +252,14 @@ public final class GuardMonitor {
                 long pid = ph.pid();
                 if (!seen.add(pid)) continue;
                 if (!isInstaller(ph)) continue;
+                String cmd = ph.info().command().orElse("");
+                if (cmd.isBlank()) continue;
+                if (AllowedPrograms.isAllowed(cmd) || BlockedPrograms.isBlocked(cmd)) continue;
+                String full = ph.info().commandLine().orElse(cmd);
                 String base = baseName(ph);
                 if (base.isBlank()) base = "установщик";
-                Toasts.info("Фоновая защита", "Запущен установщик: " + base
-                        + ". После установки проверьте вкладку PUA.");
-                AppData.history("Фоновый монитор: запущен установщик " + base + " (PID " + pid + ")");
+                InstallerAlert.toast(InstallerAlert.capture(pid, cmd, base, full));
+                AppData.history("Фоновый монитор: запущен установщик " + base + " (PID " + pid + "): " + cmd);
             } catch (Throwable ignored) {}
         }
     }
@@ -271,6 +274,11 @@ public final class GuardMonitor {
             String lowFull = full.toLowerCase(Locale.ROOT);
             String base = baseName(ph).toLowerCase(Locale.ROOT);
             if (base.isEmpty()) return false;
+            if (!cmd.isEmpty()) {
+                try {
+                    if (AllowedPrograms.isAllowed(cmd) || BlockedPrograms.isBlocked(cmd)) return false;
+                } catch (Throwable ignored) {}
+            }
 
             String home = "";
             try { home = AppData.home().toAbsolutePath().toString().toLowerCase(Locale.ROOT); } catch (Throwable ignored) {}

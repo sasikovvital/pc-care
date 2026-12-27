@@ -35,8 +35,8 @@ public final class ProcessesPanel extends Page implements Screen {
     private final Theme.PillButton refreshBtn = new Theme.PillButton("Обновить", Theme.ACCENT_DARK, Color.WHITE);
     private final Theme.PillButton killBtn = new Theme.PillButton("Завершить процесс", Theme.DANGER_DARK, Color.WHITE);
     private final Theme.PillButton folderBtn = new Theme.PillButton("Открыть папку программы", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton avBtn = new Theme.PillButton("Проверить подпись выбранных", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton vtBtn = new Theme.PillButton("Проверить в VirusTotal", new Color(0x2A3A57), Theme.TEXT);
+    private final Theme.PillButton avBtn = new Theme.PillButton("Проверить подпись", new Color(0x2A3A57), Theme.TEXT);
+    private final Theme.PillButton vtBtn = new Theme.PillButton("Проверить VirusTotal", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton vtKeyBtn = new Theme.PillButton("Ключ VirusTotal…", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton clamBtn = new Theme.PillButton("ClamAV…", new Color(0x2A3A57), Theme.TEXT);
     private final JLabel avStatus = Theme.plain("", 12f, Theme.MUTED);
@@ -61,13 +61,13 @@ public final class ProcessesPanel extends Page implements Screen {
         avStatus.setText(avStatusText());
         avRow.add(avStatus);
         addL(avRow);
-        JPanel avBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        avBtns.setOpaque(false);
-        avBtns.add(avBtn);
-        avBtns.add(vtBtn);
-        avBtns.add(clamBtn);
-        avBtns.add(vtKeyBtn);
-        addL(avBtns);
+        gap(4);
+        addL(Theme.groupTitle("Проверка процессов"));
+        gap(4);
+        avBtn.setToolTipText("Проверить цифровую подпись выбранных процессов и Защитником Windows");
+        vtBtn.setToolTipText("Проверить выбранные процессы в VirusTotal (нужен API-ключ)");
+        clamBtn.setToolTipText("Открыть ClamAV: настройка, обновление баз и проверка выбранных процессов");
+        addL(Theme.buttonGrid(4, avBtn, vtBtn, clamBtn, vtKeyBtn));
         gap(8);
 
         filterField.setBackground(Theme.INPUT);
@@ -102,12 +102,7 @@ public final class ProcessesPanel extends Page implements Screen {
         clamBtn.addActionListener(e -> ClamAvUi.showDialog(SwingUtilities.getWindowAncestor(this), this::scanSelectedClam));
         killBtn.setEnabled(false);
         folderBtn.setEnabled(false);
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        actions.setOpaque(false);
-        actions.add(refreshBtn);
-        actions.add(killBtn);
-        actions.add(folderBtn);
-        addL(actions);
+        addL(Theme.buttonGrid(3, refreshBtn, killBtn, folderBtn));
         gap(10);
 
         addL(listCard);

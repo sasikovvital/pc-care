@@ -173,6 +173,20 @@ public final class PuaScanner {
         if (all.contains("python")) {
             return true;
         }
+        // Java: JDK/JRE, OpenJDK, Oracle и среды выполнения
+        if (all.contains("java(tm)") || all.contains("openjdk")
+                || all.contains("java se development kit") || all.contains("java se runtime environment")
+                || all.contains("jdk-") || all.contains("jre-")
+                || x.contains("\\bin\\java.exe") || x.contains("\\bin\\javaw.exe")
+                || x.contains("\\oracle\\java\\javapath\\")) {
+            return true;
+        }
+        if ((n.contains("java") || p.contains("java") || x.contains("\\java\\"))
+                && (p.contains("oracle") || all.contains("oracle corporation")
+                || all.contains("eclipse adoptium") || all.contains("azul")
+                || all.contains("bellsoft") || all.contains("amazon"))) {
+            return true;
+        }
         // qBittorrent
         if (all.contains("qbittorrent")) {
             return true;

@@ -13,27 +13,33 @@ import java.awt.geom.RoundRectangle2D;
  * Тёмная тема приложения: цвета, шрифты, скруглённые панели, кнопки, диалоги.
  */
 public final class Theme {
-    public static final Color BG = new Color(0x0E1420);
-    public static final Color SIDEBAR = new Color(0x0A111D);
-    public static final Color SIDEBAR_ACTIVE = new Color(0x15253E);
-    public static final Color SIDEBAR_HOVER = new Color(0x111C2F);
-    public static final Color CARD = new Color(0x172238);
-    public static final Color CARD_ROW = new Color(0x1B2841);
-    public static final Color INPUT = new Color(0x0D1524);
-    public static final Color BORDER = new Color(0x25344F);
-    public static final Color ACCENT = new Color(0x34D399);
-    public static final Color ACCENT_DARK = new Color(0x0E9F6E);
-    public static final Color ACCENT_PRESSED = new Color(0x0B7F58);
-    public static final Color TEXT = new Color(0xE8EEF8);
-    public static final Color MUTED = new Color(0x92A4BF);
-    public static final Color DANGER = new Color(0xF87171);
-    public static final Color DANGER_DARK = new Color(0xC93B3B);
-    public static final Color WARN = new Color(0xF5C04A);
-    public static final Color TIP_BG = new Color(0x2A2413);
-    public static final Color TIP_BORDER = new Color(0x5A4A1E);
-    public static final Color SAFE_BG = new Color(0x102A25);
-    public static final Color SAFE_BORDER = new Color(0x1E5C4B);
-    public static final Color SAFE_TEXT = new Color(0xA7F3D0);
+    // Чёрный неон: глубокий чёрный фон, тёмные стеклянные карточки и яркие неоновые акценты.
+    public static final Color BG = new Color(0x04050A);
+    public static final Color SIDEBAR = new Color(0x070911);
+    public static final Color SIDEBAR_ACTIVE = new Color(0x102035);
+    public static final Color SIDEBAR_HOVER = new Color(0x0B1322);
+    public static final Color CARD = new Color(0x0B101B);
+    public static final Color CARD_ROW = new Color(0x11192A);
+    public static final Color INPUT = new Color(0x070B14);
+    public static final Color BORDER = new Color(0x223252);
+    public static final Color ACCENT = new Color(0x2DFFD3);
+    public static final Color ACCENT_DARK = new Color(0x0B8F7A);
+    public static final Color ACCENT_PRESSED = new Color(0x076B5C);
+    public static final Color TEXT = new Color(0xF4F8FF);
+    public static final Color MUTED = new Color(0x8EA3C4);
+    public static final Color DANGER = new Color(0xFF4D6D);
+    public static final Color DANGER_DARK = new Color(0xA8173B);
+    public static final Color WARN = new Color(0xFACC15);
+    public static final Color TIP_BG = new Color(0x1B1607);
+    public static final Color TIP_BORDER = new Color(0x6B5515);
+    public static final Color SAFE_BG = new Color(0x06201D);
+    public static final Color SAFE_BORDER = new Color(0x0D6B60);
+    public static final Color SAFE_TEXT = new Color(0x8FF7E6);
+    public static final Color NEON_CYAN = new Color(0x22D3EE);
+    public static final Color NEON_MAGENTA = new Color(0xE879F9);
+    public static final Color NEON_PURPLE = new Color(0xA78BFA);
+    public static final Color NEON_PINK = new Color(0xF472B6);
+    public static final Color NEON_LIME = new Color(0xA3E635);
 
     private static final String FONT = "Segoe UI";
 
@@ -72,17 +78,25 @@ public final class Theme {
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Shape rr = new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), radius, radius);
-            if (fillBottom != null) {
-                g2.setPaint(new GradientPaint(0, 0, fill, 0, getHeight(), fillBottom));
-            } else {
-                g2.setColor(fill);
-            }
+            int w = getWidth(), h = getHeight();
+            Shape rr = new RoundRectangle2D.Float(0, 0, w, h, radius, radius);
+            Color top = fill;
+            Color bottom = fillBottom != null ? fillBottom : new Color(
+                    Math.max(4, fill.getRed() - 6), Math.max(6, fill.getGreen() - 6), Math.max(10, fill.getBlue() - 4));
+            g2.setPaint(new GradientPaint(0, 0, top, 0, Math.max(1, h), bottom));
             g2.fill(rr);
+            // лёгкий неоновый блик сверху карточки
+            g2.setPaint(new GradientPaint(0, 0, new Color(255, 255, 255, 12), 0, Math.min(h, 42), new Color(255, 255, 255, 0)));
+            g2.fill(new RoundRectangle2D.Float(1, 1, Math.max(0, w - 2), Math.max(0, Math.min(h - 2, 42)), Math.max(1, radius - 2), Math.max(1, radius - 2)));
             if (border != null) {
+                if (!border.equals(BORDER)) {
+                    g2.setColor(new Color(border.getRed(), border.getGreen(), border.getBlue(), 38));
+                    g2.setStroke(new BasicStroke(4f));
+                    g2.draw(new RoundRectangle2D.Float(2f, 2f, w - 4f, h - 4f, radius, radius));
+                }
                 g2.setColor(border);
-                g2.setStroke(new BasicStroke(1f));
-                g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1f, getHeight() - 1f, radius, radius));
+                g2.setStroke(new BasicStroke(1.15f));
+                g2.draw(new RoundRectangle2D.Float(0.7f, 0.7f, w - 1.4f, h - 1.4f, radius, radius));
             }
             g2.dispose();
             super.paintComponent(g);
@@ -114,8 +128,8 @@ public final class Theme {
             setFocusPainted(false);
             setOpaque(false);
             setForeground(fg);
-            setFont(font(Font.BOLD, 13.5f));
-            setBorder(new EmptyBorder(10, 18, 10, 18));
+            setFont(font(Font.BOLD, 14f));
+            setBorder(new EmptyBorder(10, 16, 10, 16));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             addMouseListener(new java.awt.event.MouseAdapter() {
                 @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
@@ -129,20 +143,82 @@ public final class Theme {
             repaint();
         }
 
+        private static Color neonFor(Color c) {
+            if (c == null) return NEON_CYAN;
+            int r = c.getRed(), g = c.getGreen(), b = c.getBlue();
+            if (r > g * 1.25 && r > b * 1.05) return DANGER;
+            if (g > r * 1.15 && g >= b * 0.9) return ACCENT;
+            if (b > r * 1.25) return NEON_CYAN;
+            return NEON_PURPLE;
+        }
+
+        private static Color mix(Color a, Color b, float t) {
+            return new Color(
+                    Math.max(0, Math.min(255, Math.round(a.getRed() * (1 - t) + b.getRed() * t))),
+                    Math.max(0, Math.min(255, Math.round(a.getGreen() * (1 - t) + b.getGreen() * t))),
+                    Math.max(0, Math.min(255, Math.round(a.getBlue() * (1 - t) + b.getBlue() * t))));
+        }
+
         @Override
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Color c;
-            if (!isEnabled()) c = new Color(bg.getRed(), bg.getGreen(), bg.getBlue(), 60);
-            else if (getModel().isPressed()) c = bg.darker();
-            else if (hover) c = bgHover;
-            else c = bg;
-            g2.setColor(c);
-            g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
+            int w = getWidth(), h = getHeight();
+            Color neon = neonFor(bg);
+            boolean pressed = getModel().isPressed();
+            boolean on = isEnabled();
+            if (!on) neon = new Color(70, 86, 108);
+            // тёмное стекло с цветным оттенком кнопки
+            Color top = pressed ? new Color(6, 10, 18) : (hover ? mix(bg, Color.BLACK, 0.52f) : mix(bg, Color.BLACK, 0.68f));
+            Color bottom = pressed ? new Color(4, 7, 13) : mix(bg, Color.BLACK, 0.82f);
+            float arc = h;
+            // неоновая аура вокруг овальной кнопки
+            if (on) {
+                int layers = hover ? 4 : 3;
+                for (int i = layers; i >= 1; i--) {
+                    int alpha = (hover ? 24 : 16) * (layers - i + 1) / layers;
+                    g2.setColor(new Color(neon.getRed(), neon.getGreen(), neon.getBlue(), Math.min(90, alpha)));
+                    g2.setStroke(new BasicStroke(2.0f + i * 2.2f));
+                    float inset = 2f + i * 1.1f;
+                    g2.draw(new RoundRectangle2D.Float(inset, inset, Math.max(1, w - inset * 2), Math.max(1, h - inset * 2), Math.max(2, arc - inset * 2), Math.max(2, arc - inset * 2)));
+                }
+            }
+            Shape pill = new RoundRectangle2D.Float(2, 2, Math.max(1, w - 4), Math.max(1, h - 4), Math.max(4, arc - 4), Math.max(4, arc - 4));
+            g2.setPaint(new GradientPaint(0, 2, top, 0, Math.max(3, h - 2), bottom));
+            g2.fill(pill);
+            // верхний блик
+            g2.setPaint(new GradientPaint(0, 2, new Color(255, 255, 255, on ? 28 : 8), 0, Math.max(3, h * 0.48f), new Color(255, 255, 255, 0)));
+            g2.fill(new RoundRectangle2D.Float(3, 3, Math.max(1, w - 6), Math.max(1, h * 0.44f), Math.max(4, arc - 6), Math.max(4, arc - 6)));
+            // тонкая неоновая обводка
+            g2.setColor(on ? neon : new Color(68, 82, 104));
+            g2.setStroke(new BasicStroke(on ? 1.7f : 1.1f));
+            g2.draw(new RoundRectangle2D.Float(2f, 2f, Math.max(1, w - 4f), Math.max(1, h - 4f), Math.max(4, arc - 4f), Math.max(4, arc - 4f)));
+
+            // Текст и значок рисуем сами: целочисленный шрифт и явное сглаживание без «мыла».
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_OFF);
+            g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            Font f = getFont();
+            g2.setFont(f);
+            FontMetrics fm = g2.getFontMetrics(f);
+            Icon icon = getIcon();
+            String text = getText();
+            boolean hasText = text != null && !text.isEmpty();
+            int gap = icon != null && hasText ? getIconTextGap() : 0;
+            int iw = icon == null ? 0 : icon.getIconWidth();
+            int tw = hasText ? fm.stringWidth(text) : 0;
+            int total = iw + gap + tw;
+            int x = Math.max(6, (w - total) / 2);
+            if (icon != null) {
+                icon.paintIcon(this, g2, x, (h - icon.getIconHeight()) / 2);
+                x += iw + gap;
+            }
+            if (hasText) {
+                int ty = (h - fm.getHeight()) / 2 + fm.getAscent();
+                g2.setColor(on ? fg : mix(fg, new Color(0x1E2A40), 0.52f));
+                g2.drawString(text, x, ty);
+            }
             g2.dispose();
-            if (isEnabled()) super.paintComponent(g);
-            else super.paintComponent(g);
         }
     }
 
@@ -162,7 +238,7 @@ public final class Theme {
             setFocusPainted(false);
             setOpaque(false);
             setHorizontalAlignment(SwingConstants.LEFT);
-            setFont(font(Font.PLAIN, 14.5f));
+            setFont(font(Font.PLAIN, 14f));
             setForeground(MUTED);
             setBorder(new EmptyBorder(9, 26, 9, 12));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -177,7 +253,7 @@ public final class Theme {
         public void setActive(boolean a) {
             active = a;
             setForeground(a ? Color.WHITE : MUTED);
-            setFont(font(a ? Font.BOLD : Font.PLAIN, 14.5f));
+            setFont(font(a ? Font.BOLD : Font.PLAIN, 14f));
             repaint();
         }
 
@@ -185,16 +261,31 @@ public final class Theme {
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth(), h = getHeight();
             if (active || hover) {
-                g2.setColor(active ? SIDEBAR_ACTIVE : SIDEBAR_HOVER);
-                g2.fill(new RoundRectangle2D.Float(10, 4, getWidth() - 20, getHeight() - 8, 12, 12));
+                Color c1 = active ? new Color(0x0F2238) : new Color(0x0B1424);
+                Color c2 = active ? new Color(0x0A1322) : new Color(0x080D18);
+                g2.setPaint(new GradientPaint(10, 4, c1, w - 10, h - 4, c2));
+                g2.fill(new RoundRectangle2D.Float(10, 4, w - 20, h - 8, h - 4, h - 4));
+                Color edge = active ? new Color(34, 211, 238, 175) : new Color(34, 211, 238, 55);
+                g2.setColor(edge);
+                g2.setStroke(new BasicStroke(active ? 1.4f : 1f));
+                g2.draw(new RoundRectangle2D.Float(10.5f, 4.5f, w - 21f, h - 9f, h - 5f, h - 5f));
             }
             if (active) {
                 g2.setColor(ACCENT);
-                g2.fill(new RoundRectangle2D.Float(10, 12, 4, getHeight() - 24, 4, 4));
+                g2.fill(new RoundRectangle2D.Float(12, 12, 4, h - 24, 4, 4));
+                g2.setColor(new Color(34, 211, 238, 48));
+                g2.fill(new RoundRectangle2D.Float(8, 10, 12, h - 20, 12, 12));
+                g2.setColor(ACCENT);
+                g2.fill(new RoundRectangle2D.Float(12, 12, 4, h - 24, 4, 4));
             }
             g2.dispose();
-            super.paintComponent(g);
+            Graphics2D tg = (Graphics2D) g.create();
+            tg.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            tg.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_OFF);
+            super.paintComponent(tg);
+            tg.dispose();
         }
     }
 
@@ -316,6 +407,47 @@ public final class Theme {
         return l;
     }
 
+    /** Заголовок смысловой группы кнопок. */
+    public static JLabel groupTitle(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(font(Font.BOLD, 12f));
+        l.setForeground(MUTED);
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        l.setBorder(new EmptyBorder(2, 2, 0, 0));
+        return l;
+    }
+
+    /**
+     * Ровная сетка кнопок: одинаковые колонки и высота рядов, без переноса и наложений.
+     * Пустые ячейки остаются прозрачными, чтобы колонки не сдвигались.
+     */
+    public static JPanel buttonGrid(int columns, Component... items) {
+        int cols = Math.max(1, columns);
+        int n = items == null ? 0 : items.length;
+        int rows = Math.max(1, (n + cols - 1) / cols);
+        JPanel grid = new JPanel(new GridLayout(rows, cols, 10, 10));
+        grid.setOpaque(false);
+        grid.setAlignmentX(Component.LEFT_ALIGNMENT);
+        for (int i = 0; i < rows * cols; i++) {
+            if (i < n && items[i] != null) {
+                Component c = items[i];
+                if (c instanceof JComponent jc) {
+                    jc.setAlignmentX(Component.LEFT_ALIGNMENT);
+                    if (jc instanceof JButton jb) {
+                        jb.setHorizontalAlignment(SwingConstants.CENTER);
+                    }
+                }
+                grid.add(c);
+            } else {
+                JPanel empty = new JPanel();
+                empty.setOpaque(false);
+                grid.add(empty);
+            }
+        }
+        grid.setMaximumSize(new Dimension(Integer.MAX_VALUE, grid.getPreferredSize().height));
+        return grid;
+    }
+
     /**
      * HTML с переносом строк по заданной ширине.
      * Swing игнорирует width у body, поэтому используется таблица фиксированной ширины.
@@ -352,7 +484,7 @@ public final class Theme {
         ic.setVerticalAlignment(SwingConstants.TOP);
         ic.setForeground(fg);
         p.add(ic, BorderLayout.WEST);
-        JLabel l = htmlLabel(text, 720, 13f, fg);
+        JLabel l = htmlLabel(text, 680, 13f, fg);
         p.add(l, BorderLayout.CENTER);
         p.setAlignmentX(Component.LEFT_ALIGNMENT);
         return p;
@@ -533,7 +665,7 @@ public final class Theme {
         texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
         JLabel t = h1(title);
         t.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel s = htmlLabel(subtitle, 760, 13f, MUTED);
+        JLabel s = htmlLabel(subtitle, 680, 13f, MUTED);
         s.setAlignmentX(Component.LEFT_ALIGNMENT);
         texts.add(t);
         texts.add(Box.createVerticalStrut(2));

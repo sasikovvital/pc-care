@@ -68,12 +68,7 @@ public final class AppsPanel extends Page implements Screen {
         addL(filterRow);
         gap(8);
 
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        actions.setOpaque(false);
-        actions.add(refreshBtn);
-        actions.add(removeBtn);
-        actions.add(repairBtn);
-        addL(actions);
+        addL(Theme.buttonGrid(3, refreshBtn, removeBtn, repairBtn));
         gap(10);
 
         addL(listCard);

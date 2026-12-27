@@ -36,8 +36,8 @@ public final class LocalHostPanel extends Page implements Screen {
     private final Theme.PillButton refreshBtn = new Theme.PillButton("Обновить", Theme.ACCENT_DARK, Color.WHITE);
     private final Theme.PillButton killBtn = new Theme.PillButton("Остановить выбранные", Theme.DANGER_DARK, Color.WHITE);
     private final Theme.PillButton blockSelBtn = new Theme.PillButton("Запретить вход выбранным", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton blockAllBtn = new Theme.PillButton("Запретить вход в localhost (все порты)", new Color(0x7A2E2E), Color.WHITE);
-    private final Theme.PillButton unblockBtn = new Theme.PillButton("Снять все запреты PC Care", new Color(0x2A3A57), Theme.TEXT);
+    private final Theme.PillButton blockAllBtn = new Theme.PillButton("Запретить вход (все порты)", new Color(0x7A2E2E), Color.WHITE);
+    private final Theme.PillButton unblockBtn = new Theme.PillButton("Снять все запреты", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton quarBtn = new Theme.PillButton("В карантин выбранные", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton delFileBtn = new Theme.PillButton("Удалить файл выбранного", new Color(0x7A2E2E), Color.WHITE);
     private final Theme.PillButton clearHistBtn = new Theme.PillButton("Очистить историю localhost", new Color(0x2A3A57), Theme.TEXT);
@@ -95,19 +95,9 @@ public final class LocalHostPanel extends Page implements Screen {
         clearHistBtn.addActionListener(e -> clearHistory());
         clearJournalBtn.addActionListener(e -> clearJournal());
 
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        actions.setOpaque(false);
-        actions.add(refreshBtn);
-        actions.add(killBtn);
-        actions.add(quarBtn);
-        actions.add(delFileBtn);
-        addL(actions);
-        JPanel actions2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        actions2.setOpaque(false);
-        actions2.add(blockSelBtn);
-        actions2.add(blockAllBtn);
-        actions2.add(unblockBtn);
-        addL(actions2);
+        blockAllBtn.setToolTipText("Запретить входящие подключения к localhost на все порты (правила брандмауэра Windows)");
+        delFileBtn.setToolTipText("Удалить файл выбранного процесса");
+        addL(Theme.buttonGrid(3, refreshBtn, killBtn, blockSelBtn, blockAllBtn, unblockBtn, quarBtn, delFileBtn));
         gap(8);
         blockedLabel.setText(Theme.html("", 760));
         addL(blockedLabel);
@@ -182,7 +172,7 @@ public final class LocalHostPanel extends Page implements Screen {
         delFileBtn.setEnabled(n > 0);
         int nonSystem = 0;
         for (LocalHost.Conn c : conns) if (c.listening() && !LocalHost.protectedConn(c)) nonSystem++;
-        blockAllBtn.setText(nonSystem > 0 ? "Запретить вход в localhost (портов: " + nonSystem + ")" : "Запретить вход в localhost");
+        blockAllBtn.setText(nonSystem > 0 ? "Запретить вход (портов: " + nonSystem + ")" : "Запретить вход");
         killBtn.setText(n > 0 ? "Остановить выбранные (" + n + ")" : "Остановить выбранные");
     }
 

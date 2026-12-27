@@ -40,6 +40,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'TEST COMPILE FAILED'; exit 1 }
 $shot1 = Join-Path $testsOut 'progress-dialog-test.png'
 $shot2 = Join-Path $testsOut 'progress-dialog-paint.png'
 Invoke-PcCareTest 'AllowedProgramsTest'
+Invoke-PcCareTest 'SafeWhitelistTest'
 Invoke-PcCareTest 'GenericWatchTestRun'
 Invoke-PcCareTest 'MultiToolExcludeTest'
 Invoke-PcCareTest 'SandboxTracesTest'

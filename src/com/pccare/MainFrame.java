@@ -19,6 +19,7 @@ public final class MainFrame extends JFrame {
             {"pua", "🛡", "PUA-проверка"},
             {"apps", "📦", "Store-приложения"},
             {"python", "🐍", "Python и PATH"},
+            {"cookies", "🍪", "Куки браузера"},
             {"hosts", "🌐", "Файл hosts"},
             {"localhost", "🖥", "Локальный хост"},
             {"registry", "🔧", "Реестр"},
@@ -62,6 +63,7 @@ public final class MainFrame extends JFrame {
 
         register("dash", new DashboardPanel(this::show));
         register("junk", new JunkPanel());
+        register("cookies", new CookiesPanel());
         register("startup", new AutoRunPanel());
         register("processes", new ProcessesPanel());
         register("programs", new ProgramsPanel());
@@ -75,12 +77,11 @@ public final class MainFrame extends JFrame {
         register("backup", new BackupsPanel());
 
         JPanel main = new JPanel(new BorderLayout());
-        main.setBackground(Theme.BG);
+        main.setOpaque(false);
         cards.setOpaque(false);
         main.add(cards, BorderLayout.CENTER);
 
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(Theme.BG);
+        JPanel root = new NeonBackdrop(new BorderLayout());
         root.add(buildSidebar(), BorderLayout.WEST);
         root.add(main, BorderLayout.CENTER);
         setContentPane(root);
@@ -89,7 +90,7 @@ public final class MainFrame extends JFrame {
 
     private void register(String key, JPanel panel) {
         pages.put(key, panel);
-        cards.add(wrap(panel), key);
+        cards.add(panel instanceof MediaGalleryDialog ? panel : wrap(panel), key);
     }
 
     private static JComponent wrap(JComponent panel) {
@@ -103,8 +104,7 @@ public final class MainFrame extends JFrame {
     }
 
     private JComponent buildSidebar() {
-        JPanel sb = new JPanel(new BorderLayout());
-        sb.setBackground(Theme.SIDEBAR);
+        JPanel sb = new NeonSidebar();
         sb.setPreferredSize(new Dimension(238, 0));
         sb.setBorder(new EmptyBorder(22, 0, 18, 0));
 
@@ -177,6 +177,52 @@ public final class MainFrame extends JFrame {
         if (page == null) return;
         ((CardLayout) cards.getLayout()).show(cards, key);
         if (page instanceof Screen s) s.onShown();
+    }
+
+    @SuppressWarnings("serial")
+    private static final class NeonBackdrop extends JPanel {
+        NeonBackdrop(LayoutManager lm) {
+            super(lm);
+            setOpaque(true);
+            setBackground(Theme.BG);
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            int w = getWidth(), h = getHeight();
+            g2.setPaint(new GradientPaint(0, 0, new Color(0x04050A), w, h, new Color(0x080B15)));
+            g2.fillRect(0, 0, w, h);
+            // мягкое неоновое свечение: бирюза сверху слева, фиолетовый снизу справа
+            float r1 = Math.max(260f, w * 0.42f);
+            g2.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(w * 0.12f, -h * 0.08f), r1,
+                    new float[]{0f, 1f}, new Color[]{new Color(34, 211, 238, 30), new Color(34, 211, 238, 0)}));
+            g2.fillRect(0, 0, w, h);
+            float r2 = Math.max(280f, w * 0.45f);
+            g2.setPaint(new RadialGradientPaint(new java.awt.geom.Point2D.Float(w * 0.95f, h * 1.02f), r2,
+                    new float[]{0f, 1f}, new Color[]{new Color(168, 85, 247, 28), new Color(168, 85, 247, 0)}));
+            g2.fillRect(0, 0, w, h);
+            g2.dispose();
+        }
+    }
+
+    @SuppressWarnings("serial")
+    private static final class NeonSidebar extends JPanel {
+        NeonSidebar() {
+            super(new BorderLayout());
+            setOpaque(false);
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            int w = getWidth(), h = getHeight();
+            g2.setPaint(new GradientPaint(0, 0, new Color(0x070911), 0, h, new Color(0x03050A)));
+            g2.fillRect(0, 0, w, h);
+            g2.setColor(new Color(34, 211, 238, 55));
+            g2.fillRect(w - 1, 0, 1, h);
+            g2.setPaint(new GradientPaint(0, h * 0.25f, new Color(34, 211, 238, 0), 0, h * 0.65f, new Color(34, 211, 238, 130)));
+            g2.fillRect(w - 2, (int) (h * 0.25f), 2, (int) (h * 0.40f));
+            g2.dispose();
+        }
     }
 
     private static BufferedImage buildIcon() {

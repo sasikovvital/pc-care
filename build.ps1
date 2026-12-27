@@ -18,6 +18,18 @@ $jarTool = 'jar'
 if ($jhome -and (Test-Path (Join-Path $jhome 'bin\jar.exe'))) { $jarTool = Join-Path $jhome 'bin\jar.exe' }
 
 $outJar = Join-Path $root 'out\pc-care.jar'
-& $jarTool --create --file $outJar --main-class com.pccare.Main -C $classes .
+# WebP ImageIO plugin (Apache 2.0, org.sejda.imageio:webp-imageio): классы и нативные библиотеки
+# распаковываются внутрь pc-care.jar, чтобы портативная сборка оставалась одним jar.
+$webpJar = Join-Path $root 'lib\webp-imageio-0.1.6.jar'
+$deps = Join-Path $root 'out\webp-deps'
+if (Test-Path $deps) { Remove-Item -Recurse -Force $deps }
+New-Item -ItemType Directory -Force -Path $deps | Out-Null
+$jarArgs = @('--create', '--file', $outJar, '--main-class', 'com.pccare.Main', '-C', $classes, '.')
+if (Test-Path $webpJar) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($webpJar, $deps)
+    $jarArgs += @('-C', $deps, '.')
+}
+& $jarTool @jarArgs
 if ($LASTEXITCODE -ne 0) { Write-Host 'BUILD FAILED: jar error'; exit 1 }
 Write-Host ('BUILD OK: ' + $outJar)

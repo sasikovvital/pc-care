@@ -7,8 +7,20 @@ public final class Main {
     private Main() {}
 
     public static void main(String[] args) {
+        // системное сглаживание шрифтов: чёткие подписи без «мыла» на Windows
+        System.setProperty("awt.useSystemAAFontSettings", "on");
+        System.setProperty("swing.aatext", "true");
         // Портативный режим: все данные (бэкапы, журнал, временные файлы) — в папке data рядом с программой
         AppData.init();
+        // одна копия PC Care: вторая показывает сообщение и закрывается
+        if (!SingleInstance.acquire()) {
+            try {
+                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            } catch (Exception ignored) {}
+            SwingUtilities.invokeLater(() -> Theme.info(null, "PC Care",
+                    "PC Care уже запущена. Одновременно может работать только одна копия программы."));
+            return;
+        }
         // доделываем удаление объектов, которые не удалось удалить в прошлый раз (например, после перезагрузки Windows)
         try { UnlockDelete.retryPendingAsync(); } catch (Throwable ignored) {}
         try {

@@ -11,7 +11,8 @@ import java.util.Iterator;
 
 /**
  * Маленькие всплывающие уведомления в правом нижнем углу экрана (не перехватывают фокус).
- * Показываются, в том числе когда окно PC Care свёрнуто в трей; клик открывает PC Care.
+ * Показываются, в том числе когда окно PC Care свёрнуто в трей; клик открывает PC Care
+ * или выполняет действие, переданное уведомлению (например, окно решения по установщику).
  */
 public final class Toasts {
     private Toasts() {}
@@ -26,13 +27,18 @@ public final class Toasts {
     public static void warn(String title, String text) { show(title, text, Theme.WARN); }
     public static void error(String title, String text) { show(title, text, Theme.DANGER); }
     public static void muted(String title, String text) { show(title, text, Theme.MUTED); }
+    public static void warn(String title, String text, Runnable onClick) { show(title, text, Theme.WARN, onClick); }
 
     public static void show(String title, String text, Color accent) {
+        show(title, text, accent, null);
+    }
+
+    public static void show(String title, String text, Color accent, Runnable onClick) {
         if (!SwingUtilities.isEventDispatchThread()) {
-            SwingUtilities.invokeLater(() -> show(title, text, accent));
+            SwingUtilities.invokeLater(() -> show(title, text, accent, onClick));
             return;
         }
-        ToastWindow t = new ToastWindow(title, text, accent);
+        ToastWindow t = new ToastWindow(title, text, accent, onClick);
         ACTIVE.addLast(t);
         while (ACTIVE.size() > MAX_TOASTS) {
             ToastWindow old = ACTIVE.pollFirst();
@@ -80,7 +86,7 @@ public final class Toasts {
 
     @SuppressWarnings("serial")
     private static final class ToastWindow extends JWindow {
-        ToastWindow(String title, String text, Color accent) {
+        ToastWindow(String title, String text, Color accent, Runnable onClick) {
             try {
                 setFocusableWindowState(false);
                 setAutoRequestFocus(false);
@@ -99,11 +105,16 @@ public final class Toasts {
             card.add(lText, BorderLayout.CENTER);
             setContentPane(card);
             pack();
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             MouseAdapter click = new MouseAdapter() {
                 @Override
                 public void mouseClicked(MouseEvent e) {
                     dismiss(ToastWindow.this);
-                    TraySupport.restore();
+                    if (onClick != null) {
+                        try { onClick.run(); } catch (Throwable ignored) {}
+                    } else {
+                        TraySupport.restore();
+                    }
                 }
             };
             addMouseListener(click);
