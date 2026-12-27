@@ -46,6 +46,7 @@ public final class Theme {
     // ---------------------------------------------------------------- panels
 
     /** Панель со скруглёнными углами. */
+    @SuppressWarnings({"serial", "this-escape"})
     public static class RoundedPanel extends JPanel {
         private final int radius;
         private Color fill;
@@ -89,6 +90,7 @@ public final class Theme {
     }
 
     /** Скруглённая кнопка без системной «рамки». */
+    @SuppressWarnings({"serial", "this-escape"})
     public static class PillButton extends JButton {
         private final Color bg;
         private final Color bgHover;
@@ -145,6 +147,7 @@ public final class Theme {
     }
 
     /** Кнопка бокового меню с подсветкой активного пункта. */
+    @SuppressWarnings({"serial", "this-escape"})
     public static class SideButton extends JButton {
         private boolean active;
         private boolean hover;
@@ -261,6 +264,7 @@ public final class Theme {
     }
 
     /** Горизонтальная полоса заполнения (для ОЗУ и дисков). */
+    @SuppressWarnings({"serial", "this-escape"})
     public static class Bar extends JComponent {
         private final double pct;
         private final Color color;
@@ -372,6 +376,7 @@ public final class Theme {
     }
 
     /** Строка списка с подсветкой: выбранная (отмеченная) или под курсором мыши. */
+    @SuppressWarnings({"serial", "this-escape"})
     public static class RowPanel extends JPanel {
         private boolean selected, hover;
 

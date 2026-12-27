@@ -78,6 +78,7 @@ public final class Toasts {
         return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>");
     }
 
+    @SuppressWarnings("serial")
     private static final class ToastWindow extends JWindow {
         ToastWindow(String title, String text, Color accent) {
             try {

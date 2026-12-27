@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Экран реестра: поиск и удаление только явно «мёртвых» записей, с экспортом в .reg. */
+@SuppressWarnings("serial")
 public final class RegistryPanel extends Page implements Screen {
     private final Theme.RoundedPanel listCard = Theme.listCard();
     private final Map<Windows.OrphanEntry, JCheckBox> checks = new LinkedHashMap<>();

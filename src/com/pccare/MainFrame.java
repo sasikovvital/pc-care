@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Главное окно: боковое меню и переключение экранов. */
+@SuppressWarnings("serial")
 public final class MainFrame extends JFrame {
     private static final String[][] NAV = {
             {"dash", "🏠", "Главная"},

@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Экран «Python и PATH»: версии Python, пакеты pip, удаление версии/пакетов, управление PATH. */
+@SuppressWarnings("serial")
 public final class PythonPanel extends Page implements Screen {
     // --- версии Python
     private final Theme.RoundedPanel pyCard = Theme.listCard();

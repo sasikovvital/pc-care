@@ -15,7 +15,7 @@
 |---|---|
 | `build.bat` (javac `--release 17` + jar) | **OK** |
 | `build-exe.bat` (jlink + jpackage + launchers) | **OK**; `dist\PC Care\PC Care.exe` пересобран 27.12.2026 02:49:55 |
-| `javac --release 17 -Xlint:all` | **OK**, 77 предупреждений: в основном `serialVersionUID` у Swing-компонентов и `this-escape` в конструкторах Swing; ошибок нет |
+| `javac --release 17 -Xlint:all` | **OK**, 0 предупреждений (точечные `@SuppressWarnings` для Swing `serial`/`this-escape`); ошибок нет |
 | Поиск секретов в `src/`, скриптах и документации | высокодостоверных секретов не найдено |
 | Личные пути `C:\Users\PUPU` в `src/` | не найдено |
 | `data\settings.properties` | `vt.apiKey=` пуст; каталог `data/` исключён из Git |

@@ -5,6 +5,7 @@ import javax.swing.border.EmptyBorder;
 import java.awt.*;
 
 /** Страница с вертикальной прокруткой, растягиваемая по ширине окна. */
+@SuppressWarnings({"serial", "this-escape"})
 public class Page extends JPanel implements Scrollable {
     public Page() {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));

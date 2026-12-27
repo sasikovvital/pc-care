@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /** Главная страница: ОЗУ, диски, краткие сведения и быстрые действия. */
+@SuppressWarnings("serial")
 public final class DashboardPanel extends Page implements Screen {
     private record DiskInfo(String name, long total, long free) {}
     private record Info(long ramTotal, long ramFree, List<DiskInfo> disks, String os, String arch,

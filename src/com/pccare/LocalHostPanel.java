@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Раздел «Локальный хост»: пользователи, слушатели и соединения localhost, история, карантин, запрет входа. */
+@SuppressWarnings("serial")
 public final class LocalHostPanel extends Page implements Screen {
     private final JTextField filterField = new JTextField();
     private final Theme.RoundedPanel connCard = Theme.listCard();

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Экран обслуживания: SFC, DISM, сброс Store, DNS-кэш, оптимизация диска, корзина. */
+@SuppressWarnings("serial")
 public final class MaintenancePanel extends Page implements Screen {
     private record Op(String id, String emoji, String title, String desc, String btn, boolean danger, boolean needsAdmin) {}
 

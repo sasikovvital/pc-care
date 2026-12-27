@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Экран очистки мусора: скан категорий, предпросмотр, очистка с подтверждением. */
+@SuppressWarnings("serial")
 public final class JunkPanel extends Page implements Screen {
     private final List<Windows.JunkCategory> cats = Windows.junkCategories();
     private final Map<String, Windows.JunkCategory> byId = new LinkedHashMap<>();

@@ -329,6 +329,7 @@ public final class TraySupport {
      * Появляется при старте программы на несколько секунд и при сворачивании — пока окно свёрнуто.
      * Клик по нему открывает PC Care.
      */
+    @SuppressWarnings("serial")
     private static final class TrayOverlay extends JWindow {
         private static final int SIZE = 92;
         private final JPanel panel;

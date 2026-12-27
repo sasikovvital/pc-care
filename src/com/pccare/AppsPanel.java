@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Экран приложений: список Appx-пакетов, удаление и переустановка выбранных. */
+@SuppressWarnings("serial")
 public final class AppsPanel extends Page implements Screen {
     private final Theme.RoundedPanel listCard = Theme.listCard();
     private final JTextField filterField = new JTextField();

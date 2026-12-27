@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Полная автозагрузка: реестр, Winlogon, папки, задачи планировщика, службы. */
+@SuppressWarnings("serial")
 public final class AutoRunPanel extends Page implements Screen {
     private final Theme.RoundedPanel listCard = Theme.listCard();
     private final JTextField filterField = new JTextField();

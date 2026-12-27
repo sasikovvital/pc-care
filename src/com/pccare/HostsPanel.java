@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Экран файла hosts: просмотр, удаление отдельных строк, сброс к стандартному. */
+@SuppressWarnings("serial")
 public final class HostsPanel extends Page implements Screen {
     private final JTextArea preview = Theme.outputArea(11);
     private final Theme.RoundedPanel entriesCard = Theme.listCard();

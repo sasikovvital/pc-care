@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Экран «Программы»: установленные программы, удаление с поиском и очисткой следов. */
+@SuppressWarnings("serial")
 public final class ProgramsPanel extends Page implements Screen {
     private final Theme.RoundedPanel listCard = Theme.listCard();
     private final JTextField filterField = new JTextField();

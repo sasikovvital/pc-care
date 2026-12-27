@@ -22,6 +22,7 @@ import java.util.Set;
  * и связанные с ними записи автозагрузки, позволяет удалить выбранное
  * и управлять фоновым монитором и автозагрузкой PC Care.
  */
+@SuppressWarnings("serial")
 public final class PuaPanel extends Page implements Screen {
     private static final String RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     private static final String RUN_VALUE = "PCCareBackground";

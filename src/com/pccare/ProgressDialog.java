@@ -222,6 +222,7 @@ public final class ProgressDialog implements ProgressSink {
     }
 
     /** Своя скруглённая полоса: с плавным заполнением и «бегущим» сегментом при ожидании. */
+    @SuppressWarnings("serial")
     private static final class Bar extends JComponent {
         private final Color accent;
         private double ratio = -1; // -1 — бесконечный режим

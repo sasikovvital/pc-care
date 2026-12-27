@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Экран процессов: классификация, путь к файлу, память, завершение, открыть папку программы. */
+@SuppressWarnings("serial")
 public final class ProcessesPanel extends Page implements Screen {
     private static final Map<String, Color> LEVEL_COLORS = new HashMap<>();
     static {

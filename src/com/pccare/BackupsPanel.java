@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 /** Резервные копии, журнал действий и портативные данные программы. */
+@SuppressWarnings("serial")
 public final class BackupsPanel extends Page implements Screen {
     private final Theme.RoundedPanel listCard = Theme.listCard();
     private final JLabel dataLabel = Theme.htmlLabel("", 760, 12.5f, Theme.MUTED);
