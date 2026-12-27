@@ -1,0 +1,41 @@
+name: Предложить улучшение
+description: Идея новой функции или улучшения PC Care
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решит?
+      description: Опишите проблему или неудобство, с которым вы столкнулись
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое решение
+      description: Как должна работать новая функция
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы и обходные пути
+  - type: dropdown
+    id: area
+    attributes:
+      label: Раздел программы
+      options:
+        - "Программы / удаление"
+        - "Процессы / автозагрузка"
+        - "Очистка мусора / обслуживание"
+        - "PUA / безопасность"
+        - "Песочница / ClamAV"
+        - "Python / PATH / реестр / hosts"
+        - "Интерфейс / трей"
+        - "Другое"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Дополнительные материалы
+      description: Скриншоты, примеры, ссылки — без личных данных и секретов

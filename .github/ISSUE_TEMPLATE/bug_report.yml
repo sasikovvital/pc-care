@@ -1,0 +1,66 @@
+name: Сообщить об ошибке / замечание
+description: Ошибка, сбой или замечание по работе PC Care
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо, что тестируете PC Care! Пожалуйста, опишите проблему подробно.
+        **Не прикладывайте** API-ключи, пароли, токены, личные файлы и полные резервные копии.
+  - type: input
+    id: version
+    attributes:
+      label: Версия PC Care
+      description: Откуда запущена (jar / портативный EXE / из исходников), версия или дата сборки
+      placeholder: "например, 1.0.0 / dist\\PC Care\\PC Care.exe"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Версия Windows и разрядность
+      placeholder: "Windows 11 24H2 x64"
+    validations:
+      required: true
+  - type: dropdown
+    id: admin
+    attributes:
+      label: Запуск от администратора?
+      options:
+        - "Да"
+        - "Нет"
+        - "Не знаю"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Что вы делали перед ошибкой
+      placeholder: "1. Открыл раздел «Программы»…\n2. Нажал…\n3. …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемый результат
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактический результат / текст ошибки
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Фрагмент data\\history.log или вывод
+      description: Удалите из лога личные данные и секреты
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Дополнительно
+      description: Скриншоты без личных данных, особенности системы, антивирус и т. п.

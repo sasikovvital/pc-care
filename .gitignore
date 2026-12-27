@@ -1,0 +1,34 @@
+# Build output
+/out/
+/dist/
+*.class
+*.jar
+
+# Third-party binaries and large local components (see THIRD-PARTY-NOTICES.md)
+/av/
+
+# Local PC Care data: history, backups, snapshots, saved API keys, allow-lists
+/data/
+/data-*/
+**/data/backups/
+**/data/history.log
+**/data/settings.properties
+**/data/pending-delete.txt
+**/data/snapshots/
+**/data/installs/
+**/data/quarantine/
+
+# Runtime/test artifacts
+*.log
+*.tmp
+*.bak
+pc-care-test-*/
+tests/out/
+*.png.tmp
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+desktop.ini

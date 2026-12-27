@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Правила участия и разработки
+    url: https://github.com/sasikovvital/pc-care/blob/main/CONTRIBUTING.md
+    about: Как предложить изменение и что проверить перед PR
+  - name: Политика безопасности
+    url: https://github.com/sasikovvital/pc-care/blob/main/SECURITY.md
+    about: Как приватно сообщить об уязвимости
