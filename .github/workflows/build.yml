@@ -1,0 +1,31 @@
+name: Build and test (Windows)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build jar
+        shell: powershell
+        run: .\build.bat
+
+      - name: Run tests (без GUI)
+        shell: powershell
+        run: .\tests\run-tests.ps1 -SkipGui

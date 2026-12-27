@@ -1,3 +1,4 @@
+param([switch]$SkipGui)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -43,13 +44,15 @@ Invoke-PcCareTest 'GenericWatchTestRun'
 Invoke-PcCareTest 'MultiToolExcludeTest'
 Invoke-PcCareTest 'SandboxTracesTest'
 Invoke-PcCareTest 'SnapshotTest'
-Invoke-PcCareTest 'ProgressDialogTest' @($shot1)
-Invoke-PcCareTest 'ProgressDialogPaintTest' @($shot2)
-if ([Environment]::UserInteractive) {
-    Invoke-PcCareTest 'TrayEyeTest'
-} else {
-    Write-Host 'SKIP TrayEyeTest: no interactive desktop'
+if ($SkipGui -or -not [Environment]::UserInteractive -or $env:GITHUB_ACTIONS -eq 'true') {
+    Write-Host 'SKIP GUI tests: ProgressDialogTest, ProgressDialogPaintTest, TrayEyeTest'
+    $results.Add('ProgressDialogTest=SKIP')
+    $results.Add('ProgressDialogPaintTest=SKIP')
     $results.Add('TrayEyeTest=SKIP')
+} else {
+    Invoke-PcCareTest 'ProgressDialogTest' @($shot1)
+    Invoke-PcCareTest 'ProgressDialogPaintTest' @($shot2)
+    Invoke-PcCareTest 'TrayEyeTest'
 }
 
 # 4) Отложенный список pending-delete.txt

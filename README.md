@@ -10,6 +10,10 @@
 
 ![Иконка PC Care](assets/pc-care.png)
 
+### Скриншот окна прогресса
+
+![Окно прогресса удаления PC Care](docs/screenshots/progress-dialog.png)
+
 ## Содержание
 
 - [Возможности](#возможности)
@@ -138,7 +142,9 @@ java -jar out\pc-care.jar
 - окно прогресса (`ProgressDialogTest`, `ProgressDialogPaintTest`);
 - принудительное удаление заблокированного файла (`UnlockDeleteTest`, нужен PowerShell) и отложенный список (`UnlockPendingTest`).
 
-Результаты последнего аудита и пропущенные средозависимые проверки описаны в [docs/AUDIT.md](docs/AUDIT.md).
+Для CI/headless-запуска используйте `.\tests\run-tests.ps1 -SkipGui`. В GitHub Actions (`.github/workflows/build.yml`) автоматически выполняются сборка jar и безопасные тесты без GUI.
+
+Подробный чек-лист ручного тестирования для проверяющих — [docs/TESTING.md](docs/TESTING.md). Результаты последнего аудита и пропущенные средозависимые проверки описаны в [docs/AUDIT.md](docs/AUDIT.md).
 
 ## Структура проекта
 
