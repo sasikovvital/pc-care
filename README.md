@@ -1,6 +1,6 @@
 # PC Care
 
-[![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows&logoColor=white)](#требования)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows&logoColor=white)](#сборка-из-исходников)
 [![Java 17+](https://img.shields.io/badge/Java-17%2B-ED8B00?logo=openjdk&logoColor=white)](#сборка-из-исходников)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -70,7 +70,7 @@
 
 ## Скачать и запустить
 
-Готовые сборки публикуются в разделе **Releases** (если релиз ещё не загружен, соберите проект по инструкции ниже). В портативную сборку входят:
+Готовые сборки публикуются в разделе **[Releases](https://github.com/sasikovvital/pc-care/releases)** (если релиз ещё не загружен, соберите проект по инструкции ниже). В портативную сборку входят:
 
 - `PC Care.exe` — обычный запуск (без прав администратора);
 - `PC Care (от администратора).exe` — запуск с запросом UAC;
