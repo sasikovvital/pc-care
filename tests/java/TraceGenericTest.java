@@ -2,6 +2,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 
 /**
@@ -28,14 +29,20 @@ public class TraceGenericTest {
         if (!Files.exists(p)) Files.writeString(p, "x");
     }
 
+    static String b64(String s) {
+        return Base64.getEncoder().encodeToString((s == null ? "" : s).getBytes(StandardCharsets.UTF_8));
+    }
+
     static List<String> run(String name, String publisher, String loc, String icon) throws Exception {
         String javaExe = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
         String cp = System.getProperty("java.class.path");
         Path outFile = env.home.resolve("out.txt");
         Files.deleteIfExists(outFile);
+        // Аргументы передаём в Base64 (UTF-8): на англоязычной Windows кириллица в командной строке
+        // java.exe может искажаться кодовой страницей ANSI (например, «ЗвероПочта» → «????????»).
         List<String> cmd = new ArrayList<>(List.of(javaExe, "-Dfile.encoding=UTF-8",
                 "-Duser.home=" + env.profile, "-cp", cp, "TraceGenericChild",
-                outFile.toString(), name, publisher, loc, icon));
+                b64(outFile.toString()), b64(name), b64(publisher), b64(loc), b64(icon)));
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         pb.environment().put("LOCALAPPDATA", env.local.toString());
