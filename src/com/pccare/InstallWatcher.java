@@ -24,6 +24,9 @@ public final class InstallWatcher {
 
     private static volatile boolean started = false;
     private static volatile boolean manualBusy = false;
+    /** Режим нагрузочного теста перехвата: только остановка процесса, без запуска сценария песочницы. */
+    private static volatile boolean stressInterceptOnly = false;
+    private static final java.util.concurrent.atomic.AtomicInteger STRESS_INTERCEPTED = new java.util.concurrent.atomic.AtomicInteger();
     private static volatile Consumer<InstallTracker.Record> listener = null;
     private static final Object QUEUE_LOCK = new Object();
     private static final java.util.concurrent.ConcurrentLinkedQueue<String> SANDBOX_QUEUE = new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -93,6 +96,12 @@ public final class InstallWatcher {
     public static boolean isInstallerProcess(ProcessHandle ph) {
         return isInstaller(ph);
     }
+
+    /** Нагрузочный тест (SandboxStressTest): перехват = остановка процесса без GUI-сценария песочницы. */
+    public static void setStressInterceptOnly(boolean on) { stressInterceptOnly = on; }
+
+    /** Сколько процессов остановлено в режиме нагрузочного теста. */
+    public static int stressInterceptedCount() { return STRESS_INTERCEPTED.get(); }
 
     private static void setSetting(String key, String value) {
         try {
@@ -392,6 +401,17 @@ public final class InstallWatcher {
         long pid = ph.pid();
         String cmd = d.path;
         String base = d.name;
+        if (stressInterceptOnly) {
+            if (cmd.isEmpty() || isBoxProcess(pid)) return;
+            boolean killed = killTree(ph);
+            if (killed) {
+                STRESS_INTERCEPTED.incrementAndGet();
+                AppData.history("Стресс-тест перехвата: " + base + " (PID " + pid + ") остановлен");
+            } else {
+                AppData.history("Стресс-тест перехвата: " + base + " (PID " + pid + ") не удалось остановить");
+            }
+            return;
+        }
         if (!SandboxBridge.sandboxieAvailable() || cmd.isEmpty()) {
             trackOnce(d);
             return;
