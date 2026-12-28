@@ -57,6 +57,42 @@ public final class InstallerCheckDialog {
         return s;
     }
 
+    /**
+     * Определяет по манифесту установщика, запросит ли он права администратора (UAC):
+     * "admin" (requireAdministrator), "highest" (highestAvailable), "invoker" (asInvoker),
+     * "msi" (MSI-пакет) или "unknown".
+     */
+    static String detectElevation(String path, String name) {
+        if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".msi")) return "msi";
+        String prev = "";
+        boolean highest = false, invoker = false;
+        try (java.io.InputStream in = Files.newInputStream(Path.of(path))) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                String chunk = new String(buf, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+                String s = prev + chunk;
+                if (s.contains("requireAdministrator")) return "admin";
+                if (s.contains("highestAvailable")) highest = true;
+                if (s.contains("asInvoker")) invoker = true;
+                prev = s.substring(Math.max(0, s.length() - 64));
+            }
+        } catch (Exception ignored) {}
+        if (highest) return "highest";
+        if (invoker) return "invoker";
+        return "unknown";
+    }
+
+    /** Подсказка из имени файла: слова, намекающие на тихую установку без окон. */
+    static String silentWord(String name) {
+        if (name == null) return null;
+        String low = name.toLowerCase(Locale.ROOT);
+        for (String w : new String[]{"silent", "quiet", "unattended", "тих"}) {
+            if (low.contains(w)) return w;
+        }
+        return null;
+    }
+
     public static void open(Component owner, File file, ProgramsPanel programs) {
         open(owner, file == null ? null : file.getAbsolutePath(), programs);
     }
@@ -99,6 +135,7 @@ public final class InstallerCheckDialog {
         JLabel clamLbl = checkRow("<b>ClamAV:</b> ожидание…");
         JLabel vtLbl = checkRow("<b>VirusTotal:</b> ожидание…");
         JLabel heurLbl = checkRow("<b>Эвристика:</b> ожидание…");
+        JLabel runLbl = checkRow("<b>Запуск:</b> ожидание…");
         root.add(metaLbl);
         root.add(shaLbl);
         root.add(sigLbl);
@@ -106,6 +143,7 @@ public final class InstallerCheckDialog {
         root.add(clamLbl);
         root.add(vtLbl);
         root.add(heurLbl);
+        root.add(runLbl);
         root.add(Box.createVerticalStrut(10));
 
         Theme.RoundedPanel verdictBox = new Theme.RoundedPanel(12, Theme.INPUT, Theme.BORDER_SOFT);
@@ -155,6 +193,21 @@ public final class InstallerCheckDialog {
             final String fHash = hash;
             update(shaLbl, "<b>SHA-256:</b> <span style='font-family:Consolas;font-size:11px'>"
                     + (fHash.isEmpty() ? "не удалось вычислить" : esc(fHash)) + "</span>");
+
+            final String elev = detectElevation(path, name);
+            String elevText;
+            switch (elev) {
+                case "admin" -> elevText = "запросит права администратора (UAC)";
+                case "highest" -> elevText = "может запросить права администратора (UAC)";
+                case "invoker" -> elevText = "не требует прав администратора";
+                case "msi" -> elevText = "MSI-пакет: Windows может запросить права администратора (UAC)";
+                default -> elevText = "уровень прав не указан в манифесте (Windows обычно запросит права при установке)";
+            }
+            final String sw = silentWord(name);
+            String runHtml = "<b>Запуск:</b> <span style='color:#B8C0D6'>" + esc(elevText) + "</span>";
+            if (sw != null) runHtml += " · <span style='color:#F5C04A'>в имени файла есть «" + esc(sw)
+                    + "» — возможна тихая установка без окон</span>";
+            update(runLbl, runHtml);
 
             update(sigLbl, "<b>Цифровая подпись:</b> проверяю…");
             Antivirus.SigInfo si;
