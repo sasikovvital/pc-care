@@ -1,5 +1,7 @@
 # PC Care
 
+> **Не уверены, что за программа перед вами?** Запустите PC Care перед установкой: она проверит установщик в песочнице, покажет, что он пытается изменить, и поможет удалить следы — ставьте сомнительные программы без опаски.
+
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows&logoColor=white)](#сборка-из-исходников)
 [![Java 17+](https://img.shields.io/badge/Java-17%2B-ED8B00?logo=openjdk&logoColor=white)](#сборка-из-исходников)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
