@@ -5,6 +5,26 @@ $classes = Join-Path $root 'out\classes'
 if (Test-Path $classes) { Remove-Item -Recurse -Force $classes }
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
 
+# Зависимости компиляции (JavaFX 21 и WebP ImageIO). В Git не хранятся (*.jar в .gitignore),
+# поэтому при отсутствии подкачиваются из Maven Central (например, в GitHub Actions).
+$libDir = Join-Path $root 'lib'
+New-Item -ItemType Directory -Force -Path $libDir | Out-Null
+$libFiles = @(
+    @{ Name = 'javafx-base-21.0.13-win.jar';     Url = 'https://repo1.maven.org/maven2/org/openjfx/javafx-base/21.0.13/javafx-base-21.0.13-win.jar' },
+    @{ Name = 'javafx-graphics-21.0.13-win.jar'; Url = 'https://repo1.maven.org/maven2/org/openjfx/javafx-graphics/21.0.13/javafx-graphics-21.0.13-win.jar' },
+    @{ Name = 'javafx-media-21.0.13-win.jar';    Url = 'https://repo1.maven.org/maven2/org/openjfx/javafx-media/21.0.13/javafx-media-21.0.13-win.jar' },
+    @{ Name = 'javafx-swing-21.0.13-win.jar';    Url = 'https://repo1.maven.org/maven2/org/openjfx/javafx-swing/21.0.13/javafx-swing-21.0.13-win.jar' },
+    @{ Name = 'webp-imageio-0.1.6.jar';          Url = 'https://repo1.maven.org/maven2/org/sejda/imageio/webp-imageio/0.1.6/webp-imageio-0.1.6.jar' }
+)
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+foreach ($lf in $libFiles) {
+    $target = Join-Path $libDir $lf.Name
+    if (-not (Test-Path -LiteralPath $target)) {
+        Write-Host ('Скачиваю ' + $lf.Name + '...')
+        Invoke-WebRequest -Uri $lf.Url -OutFile $target -UseBasicParsing
+    }
+}
+
 $sources = Get-ChildItem (Join-Path $root 'src\com\pccare\*.java') | ForEach-Object { $_.FullName }
 & javac --release 17 -encoding UTF-8 -cp (Join-Path $root 'lib\*') -d $classes @sources
 if ($LASTEXITCODE -ne 0) { Write-Host 'BUILD FAILED: javac error'; exit 1 }
