@@ -116,7 +116,6 @@ public final class WinAuto {
                     $cn = [string]$x.CimClass.CimClassName
                     if ($cn -match 'LogonTrigger|BootTrigger|StartupTrigger') { $trig = $true; break }
                   }
-                  if (-not $trig) { return }
                   $act = $_.Actions | Select-Object -First 1
                   $ex = ''; $ar = ''
                   if ($null -ne $act) {
@@ -126,6 +125,14 @@ public final class WinAuto {
                   if ($ex -eq '' -and $null -ne $act -and $null -ne $act.ClassId) { $ex = 'COM:' + [string]$act.ClassId }
                   $cmd = ($ex + ' ' + $ar).Trim()
                   $cmd = $cmd -replace "`r", " " -replace "`n", " "
+                  if (-not $trig) {
+                    $l = $cmd.ToLower()
+                    $u = $l.Contains('\\appdata\\') -or $l.Contains('\\programdata\\') -or $l.Contains('\\temp\\') -or $l.Contains('\\users\\public\\')
+                    $s = $false
+                    foreach ($sx in @('.cmd', '.bat', '.vbs', '.vbe', '.jse', '.wsf', '.hta', '.ps1')) { if ($l.Contains($sx)) { $s = $true; break } }
+                    if (-not $s -and ($l.EndsWith('.js') -or $l.Contains('.js ') -or $l.Contains('.js"'))) { $s = $true }
+                    if (-not ($u -and $s)) { return }
+                  }
                   Write-Output ("T`t" + $_.TaskName + "`t" + $_.TaskPath + "`t" + [string]$_.State + "`t" + $cmd)
                 } catch {}
               }
