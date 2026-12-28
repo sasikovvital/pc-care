@@ -62,7 +62,7 @@ public final class InstallerCheckDialog {
      * "admin" (requireAdministrator), "highest" (highestAvailable), "invoker" (asInvoker),
      * "msi" (MSI-пакет) или "unknown".
      */
-    static String detectElevation(String path, String name) {
+    public static String detectElevation(String path, String name) {
         if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".msi")) return "msi";
         String prev = "";
         boolean highest = false, invoker = false;
@@ -84,7 +84,7 @@ public final class InstallerCheckDialog {
     }
 
     /** Подсказка из имени файла: слова, намекающие на тихую установку без окон. */
-    static String silentWord(String name) {
+    public static String silentWord(String name) {
         if (name == null) return null;
         String low = name.toLowerCase(Locale.ROOT);
         for (String w : new String[]{"silent", "quiet", "unattended", "тих"}) {
