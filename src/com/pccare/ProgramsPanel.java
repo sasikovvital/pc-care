@@ -1846,13 +1846,34 @@ public final class ProgramsPanel extends Page implements Screen, Searchable {
         if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         final java.io.File f = fc.getSelectedFile();
         if (f == null || !f.isFile()) return;
-        final String installer = f.getAbsolutePath();
         String msg = "Песочница PC Care: установить программу под наблюдением?<br><br>"
                 + "Установщик: <b>" + esc(f.getName()) + "</b><br><br>"
                 + "PC Care сделает снимок системы, запустит установщик, после завершения покажет все изменения (папки, файлы, ярлыки, ключи реестра, автозагрузка, службы, задачи) и даст выбор: "
                 + "<b>оставить программу установленной</b> (запись сохранится для полного удаления) или <b>откатить все изменения</b> — как в песочнице.<br><br>"
                 + "Это не изолированная виртуальная машина: установщик работает в реальной системе, а изменения откатываются по снимку. Если установщику нужны права администратора, появится запрос UAC.";
         if (!Theme.confirm(this, "Песочница: установка с откатом", msg, "Запустить в песочнице", false)) return;
+        startSandboxInstall(f);
+    }
+
+    /**
+     * Запуск сценария «Песочница с откатом» для выбранного установщика.
+     * Вызывается из мастера «Проверить установщик» (confirmed = true — пользователь уже подтвердил запуск).
+     */
+    void sandboxInstallPath(String installerPath, boolean confirmed) {
+        if (busy) return;
+        final java.io.File f = new java.io.File(installerPath == null ? "" : installerPath);
+        if (!f.isFile()) return;
+        if (!confirmed) {
+            String msg = "Песочница PC Care: установить программу под наблюдением?<br><br>"
+                    + "Установщик: <b>" + esc(f.getName()) + "</b><br><br>"
+                    + "PC Care сделает снимок системы, запустит установщик, после завершения покажет все изменения и даст выбор: оставить или откатить.";
+            if (!Theme.confirm(this, "Песочница: установка с откатом", msg, "Запустить в песочнице", false)) return;
+        }
+        startSandboxInstall(f);
+    }
+
+    private void startSandboxInstall(final java.io.File f) {
+        final String installer = f.getAbsolutePath();
         setBusy(true);
         InstallWatcher.setManualTracking(true);
         status.setText("Песочница: снимок системы до установки…");

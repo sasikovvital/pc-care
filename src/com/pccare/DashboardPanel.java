@@ -8,11 +8,14 @@ import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
 import java.awt.geom.Arc2D;
 import java.io.File;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 /** Главная страница: состояние памяти и дисков, краткие сведения и быстрые действия. */
@@ -25,6 +28,7 @@ public final class DashboardPanel extends Page implements Screen {
                         int cores, String uptime, String javaVer) {}
 
     private final Consumer<String> navigator;
+    private final Consumer<File> installerChecker;
     private final RamCard ramCard = new RamCard();
     private final DisksCard diskCard = new DisksCard();
     private final JPanel topRow = new JPanel(new GridLayout(1, 2, 18, 0));
@@ -38,8 +42,10 @@ public final class DashboardPanel extends Page implements Screen {
     private boolean loaded = false, busy = false;
     private long lastRefresh = 0;
 
-    public DashboardPanel(Consumer<String> navigator) {
+    public DashboardPanel(Consumer<String> navigator, Consumer<File> installerChecker) {
         this.navigator = navigator;
+        this.installerChecker = installerChecker;
+        setTransferHandler(new InstallerDropHandler());
 
         boolean admin = Utils.isAdmin();
         addL(Theme.screenHeader("🏠", "Главная",
@@ -73,14 +79,19 @@ public final class DashboardPanel extends Page implements Screen {
         addL(actionsHead);
         gap(10);
 
-        JPanel actions = new JPanel(new GridLayout(1, 4, 14, 0));
+        JPanel actions = new JPanel(new GridLayout(1, 5, 14, 0));
         actions.setOpaque(false);
         actions.add(new ActionTile("Очистить мусор", "Освободить диск", "sparkles", Theme.ACCENT, "junk", navigator));
         actions.add(new ActionTile("Процессы", "Что сейчас запущено", "activity", Theme.CYAN, "processes", navigator));
         actions.add(new ActionTile("Программы", "Установка и удаление", "box", Theme.NEON_MAGENTA, "programs", navigator));
-        actions.add(new ActionTile("Обслуживание", "SFC, DISM и сеть", "wrench", Theme.SUCCESS, "maint", navigator));
+        actions.add(new ActionTile("Проверить установщик", "Перетащите .exe или .msi сюда", "shield", Theme.SUCCESS, this::pickInstaller));
+        actions.add(new ActionTile("Обслуживание", "SFC, DISM и сеть", "wrench", Theme.WARN, "maint", navigator));
         addL(actions);
-        gap(18);
+        gap(10);
+        JLabel dropHint = Theme.plain("Подсказка: перетащите файл установщика (.exe или .msi) на окно «Главной» — откроется мастер проверки: подпись, Защитник Windows, ClamAV, VirusTotal и вердикт перед запуском.", 12f, Theme.MUTED);
+        dropHint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        addL(dropHint);
+        gap(14);
 
         JPanel statusRow = new JPanel(new BorderLayout(12, 0));
         statusRow.setOpaque(false);
@@ -95,6 +106,17 @@ public final class DashboardPanel extends Page implements Screen {
         gap(12);
 
         buildEmpty();
+        installInstallerDrop(this);
+    }
+
+    /** Перетаскивание установщика принимает вся «Главная»: панель и все её дочерние элементы. */
+    private void installInstallerDrop(Component c) {
+        if (c instanceof JComponent jc && jc.getTransferHandler() == null) {
+            jc.setTransferHandler(new InstallerDropHandler());
+        }
+        if (c instanceof Container ct) {
+            for (Component ch : ct.getComponents()) installInstallerDrop(ch);
+        }
     }
 
     private void buildEmpty() {
@@ -187,6 +209,58 @@ public final class DashboardPanel extends Page implements Screen {
 
     private static Color barColor(double pct) {
         return pct > 0.9 ? Theme.DANGER : pct > 0.75 ? Theme.WARN : Theme.ACCENT;
+    }
+
+    // ---------------------------------------------------------------- проверка установщика
+
+    /** Диалог выбора установщика и открытие мастера проверки. */
+    private void pickInstaller() {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle("Проверить установщик (.exe или .msi)");
+        fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Установщики (*.exe, *.msi)", "exe", "msi"));
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File f = fc.getSelectedFile();
+        if (f != null && f.isFile()) checkInstaller(f);
+    }
+
+    private void checkInstaller(File f) {
+        if (f == null || !f.isFile()) return;
+        if (installerChecker != null) installerChecker.accept(f);
+    }
+
+    private static boolean isInstallerName(String name) {
+        if (name == null) return false;
+        String low = name.toLowerCase(Locale.ROOT);
+        return low.endsWith(".exe") || low.endsWith(".msi");
+    }
+
+    /** Перетаскивание файла установщика на «Главную»: открывает мастер проверки. */
+    private final class InstallerDropHandler extends TransferHandler {
+        @Override public boolean canImport(TransferSupport s) {
+            return s.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
+        }
+
+        @Override public boolean importData(TransferSupport s) {
+            if (!canImport(s)) return false;
+            try {
+                Transferable t = s.getTransferable();
+                @SuppressWarnings("unchecked")
+                List<File> files = (List<File>) t.getTransferData(DataFlavor.javaFileListFlavor);
+                if (files != null) {
+                    for (File f : files) {
+                        if (f != null && f.isFile() && isInstallerName(f.getName())) {
+                            checkInstaller(f);
+                            return true;
+                        }
+                    }
+                }
+                Theme.info(DashboardPanel.this, "Проверить установщик",
+                        "Перетащите на «Главную» файл установщика с расширением <b>.exe</b> или <b>.msi</b>.");
+            } catch (Exception ex) {
+                Theme.info(DashboardPanel.this, "Проверить установщик", "Не удалось принять файл: " + ex.getMessage());
+            }
+            return false;
+        }
     }
 
     // ---------------------------------------------------------------- painting helpers
@@ -583,15 +657,26 @@ public final class DashboardPanel extends Page implements Screen {
         private final String title, subtitle, iconName, navKey;
         private final Color accent;
         private final Consumer<String> navigator;
+        private final Runnable action;
         private boolean hover, press;
 
         ActionTile(String title, String subtitle, String iconName, Color accent, String navKey, Consumer<String> navigator) {
+            this(title, subtitle, iconName, accent, navKey, navigator, null);
+        }
+
+        ActionTile(String title, String subtitle, String iconName, Color accent, Runnable action) {
+            this(title, subtitle, iconName, accent, null, null, action);
+        }
+
+        private ActionTile(String title, String subtitle, String iconName, Color accent,
+                           String navKey, Consumer<String> navigator, Runnable action) {
             this.title = title;
             this.subtitle = subtitle;
             this.iconName = iconName;
             this.accent = accent;
             this.navKey = navKey;
             this.navigator = navigator;
+            this.action = action;
             setOpaque(false);
             setFocusable(true);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -604,7 +689,7 @@ public final class DashboardPanel extends Page implements Screen {
                 }
                 @Override public void mouseReleased(MouseEvent e) { press = false; repaint(); }
                 @Override public void mouseClicked(MouseEvent e) {
-                    if (SwingUtilities.isLeftMouseButton(e)) navigator.accept(navKey);
+                    if (SwingUtilities.isLeftMouseButton(e)) invoke();
                 }
             });
             addFocusListener(new FocusAdapter() {
@@ -614,8 +699,13 @@ public final class DashboardPanel extends Page implements Screen {
             getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "pc-care-open");
             getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "pc-care-open");
             getActionMap().put("pc-care-open", new AbstractAction() {
-                @Override public void actionPerformed(ActionEvent e) { navigator.accept(navKey); }
+                @Override public void actionPerformed(ActionEvent e) { invoke(); }
             });
+        }
+
+        private void invoke() {
+            if (action != null) action.run();
+            else if (navigator != null && navKey != null) navigator.accept(navKey);
         }
 
         @Override

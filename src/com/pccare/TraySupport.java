@@ -82,9 +82,15 @@ public final class TraySupport {
             open.addActionListener(e -> restore());
             MenuItem hide = new MenuItem("Свернуть в трей");
             hide.addActionListener(e -> minimizeToTray());
+            MenuItem check = new MenuItem("Проверить установщик…");
+            check.addActionListener(e -> {
+                restore();
+                SwingUtilities.invokeLater(() -> { if (frame != null) frame.pickInstallerAndCheck(); });
+            });
             MenuItem exit = new MenuItem("Выход");
             exit.addActionListener(e -> exit());
             menu.add(open);
+            menu.add(check);
             menu.add(hide);
             menu.addSeparator();
             menu.add(exit);

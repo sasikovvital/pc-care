@@ -89,7 +89,7 @@ public final class MainFrame extends JFrame {
 
         for (String[] item : NAV) navTitles.put(item[0], item[2]);
 
-        register("dash", new DashboardPanel(this::show));
+        register("dash", new DashboardPanel(this::show, this::checkInstaller));
         register("junk", new JunkPanel());
         register("cookies", new CookiesPanel());
         register("startup", new AutoRunPanel());
@@ -804,6 +804,24 @@ public final class MainFrame extends JFrame {
         ((CardLayout) cards.getLayout()).show(cards, key);
         Theme.installFlatScrollBars(page);
         if (page instanceof Screen s) s.onShown();
+    }
+
+    /** Открыть мастер «Проверить установщик» для файла (кнопка/перетаскивание на «Главной», меню трея). */
+    public void checkInstaller(java.io.File file) {
+        if (file == null || !file.isFile()) return;
+        JPanel p = pages.get("programs");
+        ProgramsPanel pp = p instanceof ProgramsPanel x ? x : null;
+        InstallerCheckDialog.open(this, file, pp);
+    }
+
+    /** Диалог выбора установщика и открытие мастера проверки (пункт меню трея). */
+    public void pickInstallerAndCheck() {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle("Проверить установщик (.exe или .msi)");
+        fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Установщики (*.exe, *.msi)", "exe", "msi"));
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        java.io.File f = fc.getSelectedFile();
+        if (f != null && f.isFile()) checkInstaller(f);
     }
 
     /** Список пунктов меню в прокручиваемой области: ширина подстраивается под боковую панель. */
