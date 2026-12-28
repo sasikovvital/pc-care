@@ -11,6 +11,7 @@ import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -255,9 +256,11 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
                     kind = h.mediaType == null ? "" : h.mediaType;
                     if (kind.isEmpty()) kind = BrowserCookies.mediaTypeOf(h.url);
                 } else {
-                    // Страницы без прямого файла показываем только в «Видео», без пустых превью.
-                    if (!h.mediaKinds.contains("Видео")) continue;
-                    kind = "Видео";
+                    // Страницы без прямого файла: видео и аудио открываются в браузере (не теряем аудио-страницы).
+                    boolean vid = h.mediaKinds.contains("Видео");
+                    boolean aud = h.mediaKinds.contains("Аудио");
+                    if (!vid && !aud) continue;
+                    kind = vid ? "Видео" : "Аудио";
                 }
                 if (kind.isEmpty()) continue;
                 MediaItem m = new MediaItem();
@@ -293,14 +296,43 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
             }
         }
         items.addAll(uniq.values());
-        // Приоритет: загрузки браузера → прямые медиафайлы истории/cookies → фото из кэша → страницы-ссылки.
+        // Приоритет: реально доступные локальные фото (кэш/существующие загрузки) → рабочие прямые ссылки →
+        // удалённые загрузки с исходной ссылкой → битые локальные ссылки (blob:/localhost) → страницы-ссылки.
+        // Так первая страница заполняется фото с превью, а не «нет превью» от удалённых файлов.
         items.sort((a, b) -> {
-            // Локальные фото (загрузки, кэш) идут первыми — они открываются быстро; удалённые ссылки истории — после них.
-            int pa = a.fromDownload ? 0 : (a.fromCache ? 1 : (a.fromCookie ? 2 : (a.direct ? 3 : 4)));
-            int pb = b.fromDownload ? 0 : (b.fromCache ? 1 : (b.fromCookie ? 2 : (b.direct ? 3 : 4)));
+            int pa = availabilityRank(a), pb = availabilityRank(b);
             if (pa != pb) return Integer.compare(pa, pb);
             return Integer.compare(kindRank(a.kind), kindRank(b.kind));
         });
+    }
+
+    /** Доступность локального источника: файл загрузки/кэша или file:-ссылка существует на диске. */
+    private static boolean isFileUrlAvailable(MediaItem it) {
+        String u = it == null || it.url == null ? "" : it.url.trim();
+        if (!u.toLowerCase(Locale.ROOT).startsWith("file:")) return false;
+        try { return Files.isRegularFile(Path.of(URI.create(u))); } catch (Exception e) { return false; }
+    }
+
+    private static boolean isLocalOk(MediaItem it) {
+        return isLocalAvailable(it) || isFileUrlAvailable(it);
+    }
+
+    /** Ссылка, которую нельзя скачать (браузерный blob:, локальный сервер, пустая). */
+    private static boolean isDeadLocalUrl(MediaItem it) {
+        String u = it == null || it.url == null ? "" : it.url.trim().toLowerCase(Locale.ROOT);
+        return u.isEmpty() || u.startsWith("blob:") || u.startsWith("data:")
+                || u.startsWith("http://127.0.0.1") || u.startsWith("http://localhost")
+                || u.startsWith("https://127.0.0.1") || u.startsWith("https://localhost");
+    }
+
+    private static int availabilityRank(MediaItem it) {
+        if (isLocalOk(it)) return 0;
+        String u = it.url == null ? "" : it.url.trim().toLowerCase(Locale.ROOT);
+        if (it.direct) {
+            if (u.startsWith("http://") || u.startsWith("https://")) return it.fromDownload ? 2 : 1;
+            return 4;
+        }
+        return 3;
     }
 
     private static int kindRank(String kind) {
@@ -646,8 +678,10 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
     }
 
     private static boolean hasInternetUrl(MediaItem it) {
-        String u = it == null || it.url == null ? "" : it.url;
-        return u.startsWith("http://") || u.startsWith("https://");
+        String u = it == null || it.url == null ? "" : it.url.trim().toLowerCase(Locale.ROOT);
+        if (!(u.startsWith("http://") || u.startsWith("https://"))) return false;
+        return !(u.startsWith("http://127.0.0.1") || u.startsWith("http://localhost")
+                || u.startsWith("https://127.0.0.1") || u.startsWith("https://localhost"));
     }
 
     private static boolean isLocalAvailable(MediaItem it) {
@@ -681,7 +715,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
             String want = filter == 1 ? "Фото" : filter == 2 ? "Видео" : "Аудио";
             if (!want.equals(it.kind)) return false;
         } else if (filter == 4) {
-            if (!isLocalAvailable(it)) return false;
+            if (!isLocalOk(it)) return false;
         } else if (filter == 5) {
             if (!hasInternetUrl(it)) return false;
         } else if (filter == 6) {
@@ -1008,11 +1042,12 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
 
         if (it.direct && "Фото".equals(it.kind)) {
             final String src = photoSource(it);
+            boolean missingDownload = it.fromDownload && !isLocalAvailable(it);
             // WebP теперь декодируется плагином ImageIO; Edge-заглушка нужна только для SVG/AVIF из кэша.
             boolean slowCacheThumb = it.fromCache && (src.toLowerCase(Locale.ROOT).endsWith(".avif")
                     || src.toLowerCase(Locale.ROOT).endsWith(".svg"));
             if (src.isEmpty()) {
-                thumb.setMessage("Файл не найден");
+                thumb.setMessage(missingDownload ? "файл удалён с диска" : "Файл не найден");
             } else if (slowCacheThumb) {
                 String ext = it.fileName != null && it.fileName.contains(".")
                         ? it.fileName.substring(it.fileName.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) : "ФОТО";
@@ -1025,7 +1060,9 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
                     pool.submit(() -> {
                         BufferedImage img = loadImage(src, 190, 110);
                         if (img == null) {
-                            SwingUtilities.invokeLater(() -> { if (thumb.isDisplayable()) thumb.setMessage("нет превью"); });
+                            SwingUtilities.invokeLater(() -> {
+                                if (thumb.isDisplayable()) thumb.setMessage(missingDownload ? "файл удалён, нет превью" : "нет превью");
+                            });
                         } else {
                             ImageIcon ic = new ImageIcon(img);
                             thumbCache.put(src, ic);
@@ -1036,8 +1073,19 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
                     });
                 }
             }
+        } else if (it.direct) {
+            // Видео/аудио: без вечного «загружаю превью…» — подсказка, что делать.
+            if (isLocalOk(it)) {
+                thumb.setMessage("двойной клик — играть");
+            } else if (it.fromDownload && isDeadLocalUrl(it)) {
+                thumb.setMessage("файл удалён с диска");
+            } else if (it.fromDownload && hasInternetUrl(it)) {
+                thumb.setMessage("файл удалён · двойной клик");
+            } else {
+                thumb.setMessage("двойной клик — играть");
+            }
         } else {
-            thumb.setMessage(it.direct ? "загружаю превью…" : "нет превью");
+            thumb.setMessage("откроется в браузере");
         }
         return card;
     }
@@ -1153,8 +1201,10 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
         if ((it.fromDownload || it.fromCache) && it.localPath != null && !it.localPath.isBlank()
                 && Files.isRegularFile(Path.of(it.localPath))) {
             Files.copy(Path.of(it.localPath), target, StandardCopyOption.REPLACE_EXISTING);
-        } else if (it.url != null && !it.url.isBlank()) {
+        } else if (it.url != null && !it.url.isBlank() && !isDeadLocalUrl(it)) {
             downloadToFile(it.url, target);
+        } else if (it.fromDownload) {
+            throw new IllegalStateException("файл удалён с диска, исходная ссылка недоступна");
         } else {
             throw new IllegalStateException("нет источника файла");
         }
@@ -1278,32 +1328,17 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
         if ((it.fromDownload || it.fromCache) && it.localPath != null && !it.localPath.isBlank()) {
             try {
                 Path local = Path.of(it.localPath);
-                if (Files.isRegularFile(local)) {
-                    if ("Фото".equals(it.kind)) {
-                        statusLabel.setText("Открытие файла: " + shorten(it.fileName, 50) + "…");
-                        String fileUrl = local.toUri().toString();
-                        pool.submit(() -> {
-                            BufferedImage img = loadImageBytes(fileUrl);
-                            SwingUtilities.invokeLater(() -> {
-                                if (img != null) { statusLabel.setText("Изображение открыто: " + shorten(it.fileName, 50)); MediaPreview.show(MediaGalleryDialog.this, it, img, dl -> downloadOne(dl)); }
-                                else openLocalFile(local, it);
-                            });
-                        });
-                    } else {
-                        statusLabel.setText("Открытие файла: " + shorten(it.fileName, 50));
-                        try { MediaDownloadLog.add("Проигрывание", it.fileName, Files.size(local), it.browser, it.profile, it.domain, false, it.fromCache ? "локальный файл (кэш)" : "локальный файл загрузки"); } catch (Exception ignored) {}
-                        FxPlayer.open(this, local.toUri().toString(), it.fileName, !"Аудио".equals(it.kind), () -> {
-                            try {
-                                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) Desktop.getDesktop().open(local.toFile());
-                                else openInBrowser(it.url);
-                            } catch (Exception ex) {
-                                MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "открытие проигрывателя: " + ex.getMessage());
-                                statusLabel.setText("Не удалось открыть медиа: " + ex.getMessage());
-                            }
-                        });
-                    }
-                    return;
-                }
+                if (Files.isRegularFile(local)) { openLocalMedia(local, it); return; }
+            } catch (Exception ignored) {}
+        }
+        String rawUrl = it.url == null ? "" : it.url.trim();
+        String lowUrl = rawUrl.toLowerCase(Locale.ROOT);
+        if (lowUrl.startsWith("file:")) {
+            try {
+                Path local = Path.of(URI.create(rawUrl));
+                if (Files.isRegularFile(local)) { openLocalMedia(local, it); return; }
+                statusLabel.setText("Файл не найден на диске: " + shorten(it.fileName, 50));
+                return;
             } catch (Exception ignored) {}
         }
         String photoSource = ("Фото".equals(it.kind) && it.direct) ? photoSource(it) : "";
@@ -1326,7 +1361,8 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
                     if (img != null) { statusLabel.setText("Изображение открыто: " + shorten(it.fileName, 50)); MediaPreview.show(MediaGalleryDialog.this, it, img, dl -> downloadOne(dl)); }
                     else {
                         String low = it.url == null ? "" : it.url.toLowerCase(Locale.ROOT);
-                        boolean deadSource = low.startsWith("blob:") || low.startsWith("http://127.0.0.1") || low.startsWith("http://localhost");
+                        boolean deadSource = low.startsWith("blob:") || low.startsWith("http://127.0.0.1") || low.startsWith("http://localhost")
+                                || low.startsWith("https://127.0.0.1") || low.startsWith("https://localhost");
                         if (it.url != null && !it.url.isBlank() && !deadSource) {
                             statusLabel.setText("Не удалось загрузить изображение как картинку — открываю ссылку в браузере.");
                             openInBrowser(it.url);
@@ -1340,7 +1376,18 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
             });
             return;
         }
-        // Видео/аудио: скачиваем во временную папку и открываем системным проигрывателем.
+        // Видео/аудио: если файл удалён, а ссылка браузерная (blob:/localhost) — понятное сообщение.
+        if (it.fromDownload && !isLocalAvailable(it) && isDeadLocalUrl(it)) {
+            MediaDownloadLog.add("Пропуск", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "файл загрузки удалён с диска, ссылка недоступна");
+            statusLabel.setText("Файл «" + shorten(it.fileName, 40) + "» был удалён с диска — исходная ссылка браузера уже недоступна.");
+            return;
+        }
+        boolean internet = lowUrl.startsWith("http://") || lowUrl.startsWith("https://");
+        if (!internet && !lowUrl.startsWith("file:")) {
+            statusLabel.setText("Ссылка недоступна для воспроизведения: " + shorten(it.url, 70));
+            return;
+        }
+        // Видео/аудио: скачиваем во временную папку и открываем встроенным плеером.
         statusLabel.setText("Загрузка " + it.kind.toLowerCase(Locale.ROOT) + ": " + shorten(it.fileName, 50) + "…");
         Thread t = new Thread(() -> {
             try {
@@ -1370,6 +1417,37 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
         }, "pc-care-media-play");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** Открыть локальный файл медиа: фото — в окне просмотра, видео/аудио — встроенным JavaFX-плеером. */
+    private void openLocalMedia(Path local, MediaItem it) {
+        if ("Фото".equals(it.kind)) {
+            statusLabel.setText("Открытие файла: " + shorten(it.fileName, 50) + "…");
+            String fileUrl = local.toUri().toString();
+            pool.submit(() -> {
+                BufferedImage img = loadImageBytes(fileUrl);
+                SwingUtilities.invokeLater(() -> {
+                    if (img != null) {
+                        statusLabel.setText("Изображение открыто: " + shorten(it.fileName, 50));
+                        MediaPreview.show(MediaGalleryDialog.this, it, img, dl -> downloadOne(dl));
+                    } else {
+                        openLocalFile(local, it);
+                    }
+                });
+            });
+            return;
+        }
+        statusLabel.setText("Открытие файла: " + shorten(it.fileName, 50));
+        try { MediaDownloadLog.add("Проигрывание", it.fileName, Files.size(local), it.browser, it.profile, it.domain, false, it.fromCache ? "локальный файл (кэш)" : "локальный файл загрузки"); } catch (Exception ignored) {}
+        FxPlayer.open(this, local.toUri().toString(), it.fileName, !"Аудио".equals(it.kind), () -> {
+            try {
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) Desktop.getDesktop().open(local.toFile());
+                else openInBrowser(it.url);
+            } catch (Exception ex) {
+                MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "открытие проигрывателя: " + ex.getMessage());
+                statusLabel.setText("Не удалось открыть медиа: " + ex.getMessage());
+            }
+        });
     }
 
     private void openLocalFile(Path local, MediaItem it) {
@@ -1462,7 +1540,8 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
         URLConnection conn = new URL(url).openConnection();
         conn.setConnectTimeout(6000);
         conn.setReadTimeout(30000);
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (PC Care)");
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36");
+        conn.setRequestProperty("Accept", "*/*");
         if (conn instanceof HttpURLConnection hc) hc.setInstanceFollowRedirects(true);
         try (InputStream in = conn.getInputStream()) {
             Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
@@ -1481,15 +1560,36 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
             if (meta.contains(";base64")) return java.util.Base64.getDecoder().decode(data);
             return data.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
         }
-        URLConnection conn = new URL(url).openConnection();
-        conn.setConnectTimeout(connectMs);
-        conn.setReadTimeout(readMs);
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36");
-        conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
-        if (conn instanceof HttpURLConnection hc) hc.setInstanceFollowRedirects(true);
-        try (InputStream in = conn.getInputStream()) {
-            return in.readNBytes(MAX_IMAGE_BYTES);
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HttpURLConnection hc = null;
+            try {
+                URLConnection conn = new URL(url).openConnection();
+                conn.setConnectTimeout(connectMs + attempt * 500);
+                conn.setReadTimeout(readMs + attempt * 1500);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36");
+                conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+                conn.setRequestProperty("Accept-Language", "ru,en;q=0.9");
+                if (conn instanceof HttpURLConnection) {
+                    hc = (HttpURLConnection) conn;
+                    hc.setInstanceFollowRedirects(true);
+                    int code = hc.getResponseCode();
+                    if ((code == 429 || code == 503 || code == 500) && attempt == 0) {
+                        hc.disconnect();
+                        try { Thread.sleep(700); } catch (InterruptedException ignored) {}
+                        continue;
+                    }
+                    if (code >= 400) throw new IOException("HTTP " + code);
+                }
+                try (InputStream in = hc != null ? hc.getInputStream() : conn.getInputStream()) {
+                    return in.readNBytes(MAX_IMAGE_BYTES);
+                }
+            } catch (Exception e) {
+                last = e;
+                if (hc != null) hc.disconnect();
+            }
         }
+        throw last != null ? last : new IOException("не удалось загрузить " + url);
     }
 
     private static BufferedImage loadImage(String url, int w, int h) {
@@ -1510,7 +1610,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen, Searchab
 
     private static BufferedImage loadImageBytes(String url, boolean quick) {
         try {
-            byte[] bytes = fetchBytes(url, quick ? 1500 : 4000, quick ? 2500 : 6000);
+            byte[] bytes = fetchBytes(url, quick ? 3000 : 5000, quick ? 6000 : 10000);
             if (bytes != null && bytes.length > 0) {
                 BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
                 if (img != null) return img;

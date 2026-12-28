@@ -23,18 +23,24 @@ public final class FxPlayer {
     private FxPlayer() {}
     private static boolean started;
 
-    private static synchronized void ensureFx() {
-        if (!started) {
+    private static synchronized boolean ensureFx() {
+        if (started) return true;
+        try {
+            Platform.startup(() -> {});
+            Platform.setImplicitExit(false);
             started = true;
-            try {
-                Platform.startup(() -> {});
-                Platform.setImplicitExit(false);
-            } catch (Throwable ignored) {}
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
     public static void open(Component parent, String url, String title, boolean video, Runnable fallback) {
-        ensureFx();
+        if (!ensureFx()) {
+            if (fallback != null) fallback.run();
+            else Theme.info(parent, "Встроенный плеер", "JavaFX недоступен — не удалось запустить встроенный проигрыватель.");
+            return;
+        }
         Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
         JDialog dlg = owner instanceof Frame f
                 ? new JDialog(f, "Просмотр: " + title, false)
@@ -116,20 +122,16 @@ public final class FxPlayer {
                     pane.setStyle("-fx-background-color: #0D0F16;");
                     fx.setScene(new Scene(pane, 580, 200));
                 }
-                player.setOnError(() -> SwingUtilities.invokeLater(() -> time.setText("Ошибка воспроизведения")));
+                player.setOnError(() -> {
+                    String msg = player.getError() == null ? "" : String.valueOf(player.getError().getMessage());
+                    SwingUtilities.invokeLater(() -> {
+                        time.setText("Ошибка воспроизведения");
+                        showErrorFallback(dlg, msg, fallback);
+                    });
+                });
                 player.play();
             } catch (Throwable t) {
-                SwingUtilities.invokeLater(() -> {
-                    if (Theme.confirm(dlg, "Встроенный плеер",
-                            "Не удалось воспроизвести этот файл встроенным плеером.<br>" + esc(String.valueOf(t.getMessage()))
-                                    + "<br><br>Открыть системным проигрывателем?",
-                            "Открыть", false)) {
-                        dlg.dispose();
-                        if (fallback != null) fallback.run();
-                    } else {
-                        dlg.dispose();
-                    }
-                });
+                SwingUtilities.invokeLater(() -> showErrorFallback(dlg, String.valueOf(t.getMessage()), fallback));
             }
         });
 
@@ -163,6 +165,20 @@ public final class FxPlayer {
     private static String fmt(Duration d) {
         long s = Math.max(0, (long) (d.toMillis() / 1000));
         return String.format("%d:%02d", s / 60, s % 60);
+    }
+
+    private static void showErrorFallback(JDialog dlg, String message, Runnable fallback) {
+        if (dlg == null || !dlg.isDisplayable()) return;
+        String extra = message == null || message.isBlank() ? "" : "<br>" + esc(message);
+        if (Theme.confirm(dlg, "Встроенный плеер",
+                "Не удалось воспроизвести этот файл встроенным плеером." + extra
+                        + "<br><br>Открыть системным проигрывателем?",
+                "Открыть", false)) {
+            dlg.dispose();
+            if (fallback != null) fallback.run();
+        } else {
+            dlg.dispose();
+        }
     }
 
     private static String esc(String s) {
