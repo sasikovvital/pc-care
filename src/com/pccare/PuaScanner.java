@@ -338,6 +338,22 @@ public final class PuaScanner {
             add(hits, "MEDIUM", "Chedot / LuckyBrowser — рекламный браузер");
         }
 
+        // ---- эвристики без привязки к имени (неизвестные рекламные установщики) ----
+        boolean userFolder = x.contains("\\appdata\\") || x.contains("\\programdata\\")
+                || x.contains("\\temp\\") || x.contains("\\users\\public\\");
+        boolean scriptExt = x.contains(".cmd") || x.contains(".bat") || x.contains(".vbs")
+                || x.contains(".vbe") || x.contains(".jse") || x.contains(".wsf")
+                || x.contains(".hta") || x.contains(".ps1")
+                || x.matches(".*\\.js([\"'\\s,]|$).*");
+        // Автозагрузка запускает скрипт из папки пользователя (loader.cmd из %APPDATA% и т.п.).
+        if (scriptExt && userFolder) {
+            add(hits, "MEDIUM", "автозагрузка запускает скрипт из папки пользователя — типично для рекламных установщиков");
+        }
+        // Ярлык-ссылка (.url) в папке автозагрузки — навязывает сайт при входе в систему.
+        if (x.contains(".url") && (x.contains("startup") || x.contains("start menu") || x.contains("автозагрузк"))) {
+            add(hits, "MEDIUM", "ярлык-ссылка (.url) в автозагрузке — навязывает сайт при входе в систему");
+        }
+
         return hits;
     }
 

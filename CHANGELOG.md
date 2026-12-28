@@ -2,6 +2,12 @@
 
 ## 1.1.0 — 28.12.2026
 
+### PUA-эвристики автозагрузки (28.12.2026)
+- В `PuaScanner` добавлены поведенческие эвристики без привязки к имени программы — для неизвестных рекламных установщиков:
+  - автозагрузка (Run/RunOnce, Startup, задача) запускает скрипт `.cmd/.bat/.vbs/.vbe/.jse/.wsf/.hta/.ps1/.js` из папки пользователя (`%APPDATA%`, `%LOCALAPPDATA%`, `%ProgramData%`, `%TEMP%`) → MEDIUM «автозагрузка запускает скрипт из папки пользователя — типично для рекламных установщиков»;
+  - ярлык-ссылка `.url` в папке автозагрузки / Start Menu → MEDIUM «ярлык-ссылка (.url) в автозагрузке — навязывает сайт при входе в систему».
+- Проверено на безопасном имитаторе рекламного установщика (NebulaTestAdware: `loader.cmd` в `%APPDATA%` + Run, `.url` в Startup + задача): до правок `PuaScanner.scan()` давал 0 находок, после — 2 находки MEDIUM (`NebulaTestAdware` и `NebulaTestAdware.url`), `isPuaText=true` для обеих записей автозагрузки. После `clean` имитатора — снова 0 находок. Полный прогон тестов — `ALL TESTS PASSED`.
+
 ### Стресс-тест настоящей песочницы PCCareSandbox (28.12.2026)
 - Добавлена программа `tests\java\SandboxBoxStressTest.java` и запускатор `tests\run-stress-box.ps1`: 5 шагов — 20, 40, 60, 80, 100 потоков, каждый запускает «установщик» **в реальный ящик Sandboxie `PCCareSandbox`** через `Start.exe /box:PCCareSandbox` (та же команда, что делает `SandboxBridge.launchInBox`, но без PowerShell-обёртки).
 - «Установщик» — безобидный `tests\helpers\stress-sleep.cs` (компилируется в `stress-sleep.exe` через csc: спит 120 с, без окна), копируется под именами `setup_*.exe`.
