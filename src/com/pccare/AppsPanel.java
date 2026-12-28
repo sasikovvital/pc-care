@@ -19,10 +19,11 @@ import java.util.Set;
 
 /** Экран приложений: список Appx-пакетов, удаление и переустановка выбранных. */
 @SuppressWarnings("serial")
-public final class AppsPanel extends Page implements Screen {
-    private final Theme.RoundedPanel listCard = Theme.listCard();
-    private final JTextField filterField = new JTextField();
+public final class AppsPanel extends Page implements Screen, Searchable {
+    private final JPanel cardsPanel = Cards.grid();
     private final Map<String, JCheckBox> checks = new LinkedHashMap<>();
+    private final Map<String, Theme.RoundedPanel> cardByKey = new LinkedHashMap<>();
+    private final Map<String, Cards.Tile> tileByKey = new LinkedHashMap<>();
     private final Set<String> selected = new LinkedHashSet<>();
     private final Theme.PillButton refreshBtn = new Theme.PillButton("Обновить список", Theme.ACCENT_DARK, Color.WHITE);
     private final Theme.PillButton removeBtn = new Theme.PillButton("Удалить выбранные", Theme.DANGER_DARK, Color.WHITE);
@@ -31,28 +32,13 @@ public final class AppsPanel extends Page implements Screen {
     private final JTextArea out = Theme.outputArea(7);
     private final List<Windows.Appx> all = new ArrayList<>();
     private boolean busy = false, loaded = false;
+    private String searchQuery = "";
 
     public AppsPanel() {
         addL(Theme.screenHeader("📦", "Приложения",
-                "Встроенные приложения Windows и приложения из Microsoft Store. Отсюда их можно удалить или попробовать переустановить."));
+                "Встроенные приложения Windows и приложения из Microsoft Store. Отсюда их можно удалить или попробовать переустановить.",
+                "Помеченные замком «не удаляется» защищены самой Windows — их удалить нельзя. Остальные можно удалить; вернуть приложение можно через Microsoft Store. Перед удалением список выбранных сохраняется в резервной копии (removed-apps.txt). Кнопка «Переустановить» заново регистрирует приложение — это помогает, если оно перестало открываться."));
         gap(16);
-        addL(Theme.tip("Помеченные замком «не удаляется» защищены самой Windows — их удалить нельзя. Остальные можно удалить; вернуть приложение можно через Microsoft Store. Перед удалением список выбранных сохраняется в резервной копии (removed-apps.txt). Кнопка «Переустановить» заново регистрирует приложение — это помогает, если оно перестало открываться."));
-        gap(16);
-
-        filterField.setBackground(Theme.INPUT);
-        filterField.setForeground(Theme.TEXT);
-        filterField.setCaretColor(Theme.TEXT);
-        filterField.setFont(Theme.font(Font.PLAIN, 13.5f));
-        filterField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER, 1, true),
-                new EmptyBorder(8, 12, 8, 12)));
-        filterField.setPreferredSize(new Dimension(300, 36));
-        filterField.setToolTipText("Фильтр по названию или издателю");
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { renderList(); }
-            @Override public void removeUpdate(DocumentEvent e) { renderList(); }
-            @Override public void changedUpdate(DocumentEvent e) { renderList(); }
-        });
 
         refreshBtn.addActionListener(e -> reload());
         removeBtn.addActionListener(e -> removeSelected());
@@ -62,8 +48,6 @@ public final class AppsPanel extends Page implements Screen {
 
         JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         filterRow.setOpaque(false);
-        filterRow.add(Theme.plain("Поиск:", 13f, Theme.MUTED));
-        filterRow.add(filterField);
         filterRow.add(status);
         addL(filterRow);
         gap(8);
@@ -71,7 +55,7 @@ public final class AppsPanel extends Page implements Screen {
         addL(Theme.buttonGrid(3, refreshBtn, removeBtn, repairBtn));
         gap(10);
 
-        addL(listCard);
+        addL(cardsPanel);
         gap(14);
         addL(Theme.outputCard(out, 130));
         out.setText("Здесь появится результат удаления или переустановки.");
@@ -80,6 +64,10 @@ public final class AppsPanel extends Page implements Screen {
     @Override
     public void onShown() {
         if (!loaded && !busy) reload();
+    }
+
+    private static String esc(String s) {
+        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void setBusy(boolean b) {
@@ -109,74 +97,87 @@ public final class AppsPanel extends Page implements Screen {
         }, () -> setBusy(false));
     }
 
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        renderList();
+    }
+
     private void renderList() {
-        listCard.removeAll();
+        cardsPanel.removeAll();
         checks.clear();
-        String q = filterField.getText() == null ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        cardByKey.clear();
+        tileByKey.clear();
+        String q = searchQuery;
         int shown = 0;
         for (Windows.Appx a : all) {
             if (!q.isEmpty()
                     && !a.name.toLowerCase(Locale.ROOT).contains(q)
                     && !a.publisher.toLowerCase(Locale.ROOT).contains(q)) continue;
             shown++;
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(9, 0, 9, 0));
-            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-            left.setOpaque(false);
-            JCheckBox rowCb = null;
-            if (a.nonRemovable) {
-                JLabel lock = new JLabel(new Theme.EmojiIcon("🔒", 14));
-                lock.setForeground(Theme.MUTED);
-                left.add(lock);
-            } else {
-                JCheckBox cb = Theme.check("", selected.contains(a.name));
-                checks.put(a.name, cb);
-                rowCb = cb;
+            String key = a.name;
+            boolean sel = selected.contains(key);
+            boolean locked = a.nonRemovable;
+            Theme.RoundedPanel card = Cards.card(sel);
+            Cards.Tile tile = new Cards.Tile();
+            tile.icon = AppIcons.getAppx(a, 80);
+            tile.badge = "ПРИЛОЖЕНИЕ";
+            tile.badgeColor = Theme.ACCENT;
+            tile.selected = sel;
+            tile.locked = locked;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            cardByKey.put(key, card);
+            tileByKey.put(key, tile);
+
+            if (!locked) {
+                JCheckBox cb = Theme.check("", sel);
+                checks.put(key, cb);
                 cb.addItemListener(e -> {
-                    if (cb.isSelected()) selected.add(a.name);
-                    else selected.remove(a.name);
+                    if (cb.isSelected()) selected.add(key);
+                    else selected.remove(key);
                     updateButtons();
+                    Cards.refreshSelection(cardByKey, tileByKey, selected);
                 });
-                left.add(cb);
             }
-            left.add(new JLabel(AppIcons.getAppx(a, 26)));
-            row.add(left, BorderLayout.WEST);
-            JPanel texts = new JPanel();
-            texts.setOpaque(false);
-            texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
-            JLabel t = new JLabel(a.name);
-            t.setFont(Theme.font(Font.BOLD, 13.5f));
-            t.setForeground(Theme.TEXT);
-            t.setAlignmentX(Component.LEFT_ALIGNMENT);
-            String pub = a.publisher.length() > 48 ? a.publisher.substring(0, 47) + "…" : a.publisher;
-            JLabel p = Theme.plain(pub + "  ·  v" + a.version, 12f, Theme.MUTED);
-            p.setAlignmentX(Component.LEFT_ALIGNMENT);
-            texts.add(t);
-            texts.add(p);
-            row.add(texts, BorderLayout.CENTER);
-            if (a.nonRemovable) {
-                JLabel b = new JLabel("не удаляется", new Theme.EmojiIcon("🔒", 11), SwingConstants.RIGHT);
-                b.setFont(Theme.font(Font.BOLD, 12f));
-                b.setForeground(Theme.WARN);
-                b.setIconTextGap(6);
-                row.add(b, BorderLayout.EAST);
-            }
-            if (rowCb != null) Theme.bindRow(row, rowCb);
-            Theme.onRightClick(row, me -> showMenu(a, me));
-            Theme.addRow(listCard, row);
+
+            Cards.IconButton info = new Cards.IconButton("info", "Подробности", null, () -> showDetails(a));
+            Cards.IconButton folder = new Cards.IconButton("openFolder", "Открыть папку приложения", null, () -> openAppFolder(a));
+            boolean hasLoc = a.installLocation != null && !a.installLocation.isBlank() && Files.isDirectory(Path.of(a.installLocation));
+            folder.setEnabledAction(hasLoc);
+            Cards.IconButton trash = locked ? null : new Cards.IconButton("trash", "Удалить приложение…", Theme.DANGER, () -> {
+                if (!selected.contains(key)) toggleApp(key);
+                removeSelected();
+            });
+            String desc = esc(Cards.shorten(a.publisher, 44));
+            String badgeText = locked ? "не удаляется" : ("v" + a.version);
+            Color badgeColor = locked ? Theme.WARN : Theme.NEON_PURPLE;
+            card.add(Cards.bottom(a.name, badgeText, badgeColor, desc, info, folder, trash), BorderLayout.SOUTH);
+            if (!locked) Cards.installClick(card, () -> toggleApp(key));
+            Theme.onRightClick(card, me -> showMenu(a, me));
+            cardsPanel.add(card);
         }
         if (shown == 0) {
-            JLabel l = Theme.plain(all.isEmpty() ? "Список приложений пуст (не удалось получить данные)." : "По фильтру ничего не найдено.",
-                    14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            listCard.add(l);
+            cardsPanel.add(Cards.emptyLabel(all.isEmpty() ? "Список приложений пуст (не удалось получить данные)." : "По фильтру ничего не найдено."));
         }
-        listCard.revalidate();
-        listCard.repaint();
+        Cards.finish(cardsPanel, shown == 0);
         revalidate();
         repaint();
         updateButtons();
+    }
+
+    private void openAppFolder(Windows.Appx a) {
+        try {
+            if (a.installLocation == null || a.installLocation.isBlank()) {
+                Theme.info(this, "Папка приложения", "Папка приложения не указана.");
+                return;
+            }
+            Path dir = Path.of(a.installLocation);
+            if (Files.isDirectory(dir)) Desktop.getDesktop().open(dir.toFile());
+            else Theme.info(this, "Папка приложения", "Папка не найдена: " + a.installLocation);
+        } catch (Exception e) {
+            Theme.info(this, "Папка приложения", "Не удалось открыть папку: " + e.getMessage());
+        }
     }
 
     private void updateButtons() {

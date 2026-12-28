@@ -17,6 +17,7 @@ public final class Main {
             try {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
             } catch (Exception ignored) {}
+            try { Theme.installDefaults(); } catch (Throwable ignored) {}
             SwingUtilities.invokeLater(() -> Theme.info(null, "PC Care",
                     "PC Care уже запущена. Одновременно может работать только одна копия программы."));
             return;
@@ -26,6 +27,7 @@ public final class Main {
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception ignored) {}
+        try { Theme.installDefaults(); } catch (Throwable ignored) {}
         // встроенная антивирусная проверка: определить Защитник Windows и при необходимости обновить подписи
         // (работает только пока запущена программа, поток демон)
         try { Antivirus.startupInit(); } catch (Throwable ignored) {}

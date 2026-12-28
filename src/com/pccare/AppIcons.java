@@ -40,17 +40,46 @@ public final class AppIcons {
 
     private static final String PS_ICONS = """
             Add-Type -AssemblyName System.Drawing
+            $icx = @'
+            using System;
+            using System.Drawing;
+            using System.Runtime.InteropServices;
+            public static class PcCareIconExtract {
+                [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+                static extern uint PrivateExtractIcons(string lpszFile, int nIconIndex, int cxIcon, int cyIcon,
+                    IntPtr[] phicon, uint[] piconid, uint nIcons, uint flags);
+                [DllImport("user32.dll")]
+                static extern bool DestroyIcon(IntPtr hIcon);
+                public static Bitmap Extract(string path, int size) {
+                    IntPtr[] h = new IntPtr[1];
+                    uint[] id = new uint[1];
+                    uint n = PrivateExtractIcons(path, 0, size, size, h, id, 1, 0);
+                    if (n == 0 || h[0] == IntPtr.Zero) return null;
+                    try {
+                        using (Icon ic = Icon.FromHandle(h[0])) return ic.ToBitmap();
+                    } finally { DestroyIcon(h[0]); }
+                }
+            }
+            '@
+            try { Add-Type -TypeDefinition $icx -ReferencedAssemblies System.Drawing } catch {}
             try { $list = Get-Content -LiteralPath %s -Encoding UTF8 } catch { $list = @() }
             foreach ($raw in $list) {
               if ([string]::IsNullOrWhiteSpace($raw)) { continue }
               $p = $raw.Trim()
               try {
                 if (-not (Test-Path -LiteralPath $p)) { continue }
-                $ico = $null
-                if ($p.ToLower().EndsWith('.ico')) { $ico = New-Object System.Drawing.Icon($p) }
-                else { $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($p) }
-                if ($null -eq $ico) { continue }
-                $bmp = $ico.ToBitmap()
+                $bmp = $null
+                if ($p.ToLower().EndsWith('.ico')) {
+                  try { $ico = New-Object System.Drawing.Icon($p); if ($ico) { $bmp = $ico.ToBitmap() } } catch {}
+                } else {
+                  foreach ($sz in @(256, 128, 64, 48, 32)) {
+                    try {
+                      $b = [PcCareIconExtract]::Extract($p, $sz)
+                      if ($null -ne $b) { $bmp = $b; break }
+                    } catch {}
+                  }
+                }
+                if ($null -eq $bmp) { continue }
                 $ms = New-Object System.IO.MemoryStream
                 $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
                 $b64 = [Convert]::ToBase64String($ms.ToArray())
@@ -117,8 +146,11 @@ public final class AppIcons {
         return r.trim();
     }
 
+    /** Версия формата кэша иконок: при смене способа извлечения старые файлы игнорируются. */
+    private static final String KEY_VERSION = "v2|";
+
     public static String keyFor(String path) {
-        return cleanPath(path).replace('/', '\\').toLowerCase(Locale.ROOT);
+        return KEY_VERSION + cleanPath(path).replace('/', '\\').toLowerCase(Locale.ROOT);
     }
 
     private static Path iconsDir() {

@@ -25,6 +25,10 @@ import java.util.function.Consumer;
 public final class SandboxGuide {
     private SandboxGuide() {}
 
+    /** Время начала текущего сценария песочницы: по нему удаляются временные папки, созданные установщиком. */
+    private static volatile long flowStartedAt = 0L;
+    private static volatile long flowDoneAt = 0L;
+
     private static String esc(String s) {
         return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
@@ -41,8 +45,32 @@ public final class SandboxGuide {
     }
 
     private static void cleanupTemp(Path dir) {
-        if (dir == null) return;
-        try { if (Files.isDirectory(dir)) WinSoftware.deleteTree(dir); else Files.deleteIfExists(dir); } catch (Exception ignored) {}
+        if (dir != null) {
+            try { if (Files.isDirectory(dir)) WinSoftware.deleteTree(dir); else Files.deleteIfExists(dir); } catch (Exception ignored) {}
+        }
+        cleanupInstallerTemp();
+    }
+
+    /** Удаляет в реальном %TEMP% папки, которые создал перехваченный установщик во время этого сценария. */
+    private static void cleanupInstallerTemp() {
+        long start = flowStartedAt;
+        if (start <= 0L) return;
+        long end = flowDoneAt > 0L ? flowDoneAt + 1500L : System.currentTimeMillis();
+        flowStartedAt = 0L;
+        List<String> removed = InstallerTemp.cleanup(start, end);
+        if (!removed.isEmpty()) {
+            AppData.history("Песочница: удалены временные папки установщика в Temp: " + String.join(", ", removed));
+        }
+    }
+
+    /** Имя копии установщика во временной папке: для файлов без исполняемого расширения (.tmp и т.п.)
+     * Start.exe показывает окно «Run Sandboxed» — добавляем .exe, чтобы запустить программу сразу. */
+    private static String launchCopyName(String fname) {
+        String low = fname.toLowerCase(Locale.ROOT);
+        for (String ext : new String[]{".exe", ".com", ".bat", ".cmd", ".msi", ".scr", ".pif", ".cpl", ".hta", ".vbs", ".js", ".ps1"}) {
+            if (low.endsWith(ext)) return fname;
+        }
+        return fname + ".exe";
     }
 
     public static void start(Component owner, String installerPath, Consumer<String> log) {
@@ -73,6 +101,8 @@ public final class SandboxGuide {
     }
 
     private static void startFlow(Component owner, String installerPath, Consumer<String> log, String name, boolean auto) {
+        flowStartedAt = System.currentTimeMillis();
+        flowDoneAt = 0L;
         Window ownerWin = owner instanceof Window w ? w : (owner == null ? null : SwingUtilities.getWindowAncestor(owner));
         Frame frame = ownerWin instanceof Frame f ? f : null;
         final JDialog prog = frame != null
@@ -130,6 +160,13 @@ public final class SandboxGuide {
             try {
                 InstallWatcher.setManualTracking(true);
                 TraySupport.beginBusy("проверка в песочнице");
+                if (!Files.isRegularFile(Path.of(installerPath))) {
+                    uiLog.accept("Песочница: " + fname + " — временная копия установщика уже удалена, пропускаю.");
+                    AppData.history("Авто-песочница: " + fname + " — временная копия уже удалена, пропуск сценария.");
+                    aborted = true;
+                    SwingUtilities.invokeLater(prog::dispose);
+                    return;
+                }
                 String step1 = "1/4 · Запуск портативной песочницы Sandboxie…";
                 setStatus(statusLbl, step1);
                 uiLog.accept(step1);
@@ -148,7 +185,7 @@ public final class SandboxGuide {
 
                 tempDir = AppData.tempDir().resolve("sandbox-check-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
                 Files.createDirectories(tempDir);
-                Path copy = tempDir.resolve(fname);
+                Path copy = tempDir.resolve(launchCopyName(fname));
                 Files.copy(Path.of(installerPath), copy, StandardCopyOption.REPLACE_EXISTING);
 
                 String step2 = "2/4 · Проверка файла антивирусом ClamAV: " + fname;
@@ -160,6 +197,7 @@ public final class SandboxGuide {
                     uiLog.accept("Песочница: " + fname + " — проверка не выполнена: " + fileScan.shortText);
                     AppData.history("Песочница: " + fname + " — проверка ClamAV не выполнена (" + fileScan.shortText + ")");
                     final ClamAv.Result boxSkip = new ClamAv.Result(true, false, "ClamAV: проверка файлов не выполнялась", "Установщик не запускался.", "#34D399");
+                    flowDoneAt = System.currentTimeMillis();
                     openReview(prog, owner, installerPath, fname, fileScan, boxSkip, List.of(), uiLog, tempDir, messages);
                     tempDir = null; // владение передано диалогу
                     return;
@@ -168,6 +206,7 @@ public final class SandboxGuide {
                     uiLog.accept("Песочница: ClamAV обнаружил угрозу в " + fname + " (" + fileScan.shortText + ") — запуск в песочнице отменён");
                     AppData.history("Песочница: " + fname + " — ClamAV обнаружил угрозу, запуск отменён");
                     final ClamAv.Result boxSkip = new ClamAv.Result(true, false, "ClamAV: файлов в песочнице нет", "Установщик не запускался (угроза в файле).", "#34D399");
+                    flowDoneAt = System.currentTimeMillis();
                     openReview(prog, owner, installerPath, fname, fileScan, boxSkip, List.of(), uiLog, tempDir, messages);
                     tempDir = null;
                     return;
@@ -187,6 +226,10 @@ public final class SandboxGuide {
                 }
                 uiLog.accept("Установщик " + fname + " запущен в песочнице — завершите установку в его окне. После завершения появится отчёт.");
 
+                // Ждём завершения именно установщика, а не всех процессов в песочнице:
+                // установленная программа может остаться запущенной в песочнице и после установки.
+                String tempTag = tempDir.getFileName() == null ? ""
+                        : tempDir.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
                 boolean seen = false;
                 int quiet = 0;
                 long t0 = System.currentTimeMillis();
@@ -195,21 +238,23 @@ public final class SandboxGuide {
                     Thread.sleep(800);
                     List<Integer> pids = SandboxBridge.boxProcessIds();
                     long elapsed = System.currentTimeMillis() - t0;
-                    if (!pids.isEmpty()) {
+                    boolean installerActive = anyInstallerProcess(pids, tempTag, fname);
+                    if (installerActive) {
                         seen = true;
                         quiet = 0;
                     } else {
                         if (seen) {
                             quiet++;
-                            if (quiet >= 6) break; // ~5 секунд тишины после завершения процессов
+                            if (quiet >= 4) break; // ~3 секунды тишины после завершения установщика
                         } else {
                             // очень быстрый установщик мог завершиться до первого опроса процессов
                             if (elapsed > 2000 && SandboxBridge.listBoxFiles().size() > initialCount) break;
-                            if (elapsed > 25000) break;
+                            if (elapsed > 40000) break;
                         }
                     }
                 }
 
+                flowDoneAt = System.currentTimeMillis();
                 String step4 = "4/4 · Проверка файлов в песочнице антивирусом ClamAV…";
                 setStatus(statusLbl, step4);
                 uiLog.accept(step4);
@@ -227,8 +272,9 @@ public final class SandboxGuide {
             } catch (Exception ex) {
                 if (!aborted) finishError(prog, owner, "Ошибка сценария песочницы: " + ex.getMessage(), uiLog);
             } finally {
+                if (flowStartedAt > 0L && flowDoneAt <= 0L) flowDoneAt = System.currentTimeMillis();
                 TraySupport.endBusy();
-                if (tempDir != null) cleanupTemp(tempDir);
+                cleanupTemp(tempDir);
             }
         }, "pccare-sandbox-guide");
         worker.setDaemon(true);
@@ -508,6 +554,29 @@ public final class SandboxGuide {
             else if (seen) { quiet++; if (quiet >= 8) break; }
             else if (System.currentTimeMillis() - launchedAt > 60000L) break;
         }
+    }
+
+    /** Есть ли среди процессов песочницы процесс нашего установщика (по временной папке или имени файла). */
+    private static boolean anyInstallerProcess(List<Integer> pids, String tempTag, String fname) {
+        if (pids == null || pids.isEmpty()) return false;
+        String fn = fname == null ? "" : fname.toLowerCase(java.util.Locale.ROOT);
+        String base = fn.endsWith(".exe") ? fn.substring(0, fn.length() - 4) : fn;
+        for (Integer pid : pids) {
+            try {
+                ProcessHandle ph = ProcessHandle.of(pid).orElse(null);
+                if (ph == null || !ph.isAlive()) continue;
+                String cmd = "";
+                try { cmd = ph.info().command().orElse(""); } catch (Throwable ignored) {}
+                if (cmd.isEmpty()) {
+                    try { cmd = ph.info().commandLine().orElse(""); } catch (Throwable ignored) {}
+                }
+                String low = cmd.toLowerCase(java.util.Locale.ROOT);
+                if (low.isEmpty()) continue;
+                if ((!tempTag.isEmpty() && low.contains(tempTag)) || (!fn.isEmpty() && low.contains(fn))
+                        || (!base.isEmpty() && low.contains(base))) return true;
+            } catch (Throwable ignored) {}
+        }
+        return false;
     }
 
     private static int parseFileCount(ClamAv.Result r) {

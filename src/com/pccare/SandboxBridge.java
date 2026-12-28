@@ -319,16 +319,32 @@ public final class SandboxBridge {
         return sandboxieDriverRunning();
     }
 
+    /**
+     * Запускает Start.exe с русским языком интерфейса потока (SetThreadPreferredUILanguages ru-RU),
+     * чтобы окна Sandboxie («запрашивает права администратора», «Запустить в песочнице») выходили по-русски.
+     * PowerShell вызывает WinAPI, затем стартует Start.exe; дочерние процессы наследуют язык.
+     */
+    private static boolean launchStartRussian(Path start, String arguments, int timeoutSec) {
+        try {
+            String ps = "$m='[DllImport(\"kernel32.dll\")] public static extern uint SetThreadUILanguage(uint l); "
+                    + "[DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode)] public static extern bool SetThreadPreferredUILanguages(uint flags, string langs, out uint count);';"
+                    + "Add-Type -Namespace PC -Name UILang -MemberDefinition $m -ErrorAction SilentlyContinue;"
+                    + "[uint32]$c=0;"
+                    + "[void][PC.UILang]::SetThreadPreferredUILanguages(8, ('ru-RU'+[char]0+[char]0), [ref]$c);"
+                    + "[void][PC.UILang]::SetThreadUILanguage(1049);"
+                    + "Start-Process -FilePath " + psQuote(start.toString()) + " -ArgumentList " + psQuote(arguments) + " | Out-Null";
+            Utils.Proc r = Utils.run(List.of("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps), timeoutSec);
+            return r.ok();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** Запускает файл (например, копию установщика) в ящике PCCareSandbox. */
     public static boolean launchInBox(String filePath) {
         Path start = sandboxieStart();
         if (start == null) return false;
-        try {
-            new ProcessBuilder(start.toString(), "/box:PCCareSandbox", filePath).start();
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+        return launchStartRussian(start, "/box:PCCareSandbox \"" + filePath + "\"", 30);
     }
 
     /** PID процессов, работающих сейчас в ящике PCCareSandbox (пустой список — в ящике никого нет). */
@@ -336,6 +352,10 @@ public final class SandboxBridge {
         List<Integer> res = new ArrayList<>();
         Path start = sandboxieStart();
         if (start == null) return res;
+        // Без запущенной службы Sandboxie (SbieSvc) Start.exe показывает модальное окно ошибки
+        // «SBIE2331 Service start failed» со звуком — опрашивать процессы ящика в этом состоянии нельзя.
+        if (!sandboxieDriverRunning()) return res;
+        if (!Files.isDirectory(boxRoot())) return res;
         try {
             Utils.Proc r = Utils.run(List.of(start.toString(), "/box:PCCareSandbox", "/listpids"), 8);
             String o = r.out() == null ? "" : r.out();
@@ -500,7 +520,9 @@ public final class SandboxBridge {
             } else if (!sandboxieDriverRunning()) {
                 return "Служба Sandboxie не запущена. Запустите Sandboxie Plus (SandMan.exe) или перезагрузите компьютер и повторите.";
             }
-            new ProcessBuilder(start.toString(), "/box:PCCareSandbox", installerPath).start();
+            if (!launchStartRussian(start, "/box:PCCareSandbox \"" + installerPath + "\"", 30)) {
+                return "Не удалось запустить установщик через Sandboxie: Start.exe не запустился.";
+            }
             String adminNote = isElevated()
                     ? "PC Care запущена от администратора — права уже есть, запрос UAC не потребовался."
                     : "Права администратора нужны только драйверу песочницы: Windows запросила их автоматически (обычный запрос UAC) при первом использовании песочницы; пока PC Care открыта, повторно UAC не спрашивается.";

@@ -18,7 +18,14 @@ import java.util.Set;
 
 /** Экран процессов: классификация, путь к файлу, память, завершение, открыть папку программы. */
 @SuppressWarnings("serial")
-public final class ProcessesPanel extends Page implements Screen {
+public final class ProcessesPanel extends Page implements Screen, Searchable {
+    private String searchQuery = "";
+
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        renderList();
+    }
     private static final Map<String, Color> LEVEL_COLORS = new HashMap<>();
     static {
         LEVEL_COLORS.put("critical", Theme.WARN);
@@ -28,9 +35,10 @@ public final class ProcessesPanel extends Page implements Screen {
         LEVEL_COLORS.put("suspicious", Theme.DANGER);
     }
 
-    private final Theme.RoundedPanel listCard = Theme.listCard();
-    private final JTextField filterField = new JTextField();
+    private final JPanel cardsPanel = Cards.grid();
     private final Map<Integer, JCheckBox> checks = new LinkedHashMap<>();
+    private final Map<Integer, Theme.RoundedPanel> cardByKey = new LinkedHashMap<>();
+    private final Map<Integer, Cards.Tile> tileByKey = new LinkedHashMap<>();
     private final Set<Integer> selected = new LinkedHashSet<>();
     private final Theme.PillButton refreshBtn = new Theme.PillButton("Обновить", Theme.ACCENT_DARK, Color.WHITE);
     private final Theme.PillButton killBtn = new Theme.PillButton("Завершить процесс", Theme.DANGER_DARK, Color.WHITE);
@@ -43,6 +51,7 @@ public final class ProcessesPanel extends Page implements Screen {
     private final Map<String, Antivirus.ScanResult> avByPath = new HashMap<>();
     private final Map<String, VirusTotal.VtResult> vtByPath = new HashMap<>();
     private final JLabel status = Theme.plain("", 12.5f, Theme.MUTED);
+    private final JCheckBox showSystemBox = Theme.check("Показывать системные", true);
     private final JPanel avRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
     private final JTextArea out = Theme.outputArea(6);
     private final List<WinProcs.Proc> all = new ArrayList<>();
@@ -52,12 +61,13 @@ public final class ProcessesPanel extends Page implements Screen {
 
     public ProcessesPanel() {
         addL(Theme.screenHeader("📊", "Процессы",
-                "Что сейчас запущено в Windows: программы, службы и фоновые процессы. Можно завершить ненужный процесс и открыть папку с его файлом."));
-        gap(16);
-        addL(Theme.tip("Замок — процесс системный и защищён, завершить его нельзя. Жёлтая пометка «системный процесс» — нужен Windows, закрывайте только зависший. Зелёная «программа» — обычное приложение: можно закрыть, если не используете. Красная «подозрительный» — проверьте путь к файлу. У неизвестных процессов смотрите путь и папку, прежде чем что-то завершать. Встроенная проверка: Защитник Windows (пока программа запущена) и проверка цифровой подписи файла; VirusTotal — по API-ключу."));
+                "Что сейчас запущено в Windows: программы, службы и фоновые процессы. Можно завершить ненужный процесс и открыть папку с его файлом.",
+                "Замок — процесс системный и защищён, завершить его нельзя. Жёлтая пометка «системный процесс» — нужен Windows, закрывайте только зависший. Зелёная «программа» — обычное приложение: можно закрыть, если не используете. Красная «подозрительный» — проверьте путь к файлу. У неизвестных процессов смотрите путь и папку, прежде чем что-то завершать. Встроенная проверка: Защитник Windows (пока программа запущена) и проверка цифровой подписи файла; VirusTotal — по API-ключу."));
         gap(12);
 
         avRow.setOpaque(false);
+        avStatus.setIcon(new Theme.EmojiIcon("🛡", 13));
+        avStatus.setIconTextGap(6);
         avStatus.setText(avStatusText());
         avRow.add(avStatus);
         addL(avRow);
@@ -70,26 +80,12 @@ public final class ProcessesPanel extends Page implements Screen {
         addL(Theme.buttonGrid(4, avBtn, vtBtn, clamBtn, vtKeyBtn));
         gap(8);
 
-        filterField.setBackground(Theme.INPUT);
-        filterField.setForeground(Theme.TEXT);
-        filterField.setCaretColor(Theme.TEXT);
-        filterField.setFont(Theme.font(Font.PLAIN, 13.5f));
-        filterField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER, 1, true),
-                new EmptyBorder(8, 12, 8, 12)));
-        filterField.setPreferredSize(new Dimension(300, 36));
-        filterField.setToolTipText("Фильтр по названию процесса или пути к файлу");
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { renderList(); }
-            @Override public void removeUpdate(DocumentEvent e) { renderList(); }
-            @Override public void changedUpdate(DocumentEvent e) { renderList(); }
-        });
-
         JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         filterRow.setOpaque(false);
-        filterRow.add(Theme.plain("Поиск:", 13f, Theme.MUTED));
-        filterRow.add(filterField);
         filterRow.add(status);
+        showSystemBox.setToolTipText("Отметьте, чтобы показывать системные процессы; снимите — скрыть их");
+        showSystemBox.addItemListener(e -> renderList());
+        filterRow.add(showSystemBox);
         addL(filterRow);
         gap(8);
 
@@ -105,7 +101,7 @@ public final class ProcessesPanel extends Page implements Screen {
         addL(Theme.buttonGrid(3, refreshBtn, killBtn, folderBtn));
         gap(10);
 
-        addL(listCard);
+        addL(cardsPanel);
         gap(14);
         addL(Theme.outputCard(out, 110));
         out.setText("Здесь появится результат завершения процессов и антивирусных проверок.");
@@ -182,85 +178,68 @@ public final class ProcessesPanel extends Page implements Screen {
         renderList();
     }
 
+    private static String levelBadge(String level) {
+        switch (level == null ? "" : level) {
+            case "critical": return "КРИТИЧЕСКИЙ";
+            case "system": return "СИСТЕМНЫЙ";
+            case "app": return "ПРОГРАММА";
+            case "suspicious": return "ПОДОЗРИТЕЛЬНЫЙ";
+            default: return "НЕИЗВЕСТНЫЙ";
+        }
+    }
+
     private void renderList() {
-        listCard.removeAll();
+        cardsPanel.removeAll();
         checks.clear();
-        String q = filterField.getText() == null ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        cardByKey.clear();
+        tileByKey.clear();
+        String q = searchQuery;
         int shown = 0;
         for (WinProcs.Proc p : all) {
+            boolean sysProc = "critical".equals(p.level) || "system".equals(p.level);
+            if (!showSystemBox.isSelected() && sysProc) continue;
             if (!q.isEmpty() && !p.name.toLowerCase(Locale.ROOT).contains(q) && !p.path.toLowerCase(Locale.ROOT).contains(q)) continue;
             shown++;
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(9, 0, 9, 0));
-            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-            left.setOpaque(false);
-            JCheckBox rowCb = null;
-            if ("critical".equals(p.level)) {
-                JLabel lock = new JLabel(new Theme.EmojiIcon("🔒", 13));
-                lock.setForeground(Theme.MUTED);
-                left.add(lock);
-            } else {
-                JCheckBox cb = Theme.check("", selected.contains(p.pid));
+            boolean critical = "critical".equals(p.level);
+            boolean sel = selected.contains(p.pid);
+            Theme.RoundedPanel card = Cards.card(sel);
+            Cards.Tile tile = new Cards.Tile();
+            tile.icon = AppIcons.get(p.path, 80, p.name);
+            tile.badge = levelBadge(p.level);
+            tile.badgeColor = LEVEL_COLORS.getOrDefault(p.level, Theme.MUTED);
+            tile.selected = sel;
+            tile.locked = critical;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            cardByKey.put(p.pid, card);
+            tileByKey.put(p.pid, tile);
+
+            if (!critical) {
+                JCheckBox cb = Theme.check("", sel);
                 checks.put(p.pid, cb);
-                rowCb = cb;
                 cb.addItemListener(e -> {
                     if (cb.isSelected()) selected.add(p.pid);
                     else selected.remove(p.pid);
                     updateButtons();
+                    Cards.refreshSelection(cardByKey, tileByKey, selected);
                 });
-                left.add(cb);
             }
-            JLabel appIcon = new JLabel(AppIcons.get(p.path, 26, p.name));
-            appIcon.setToolTipText(p.path.isEmpty() ? p.name : p.path);
-            left.add(appIcon);
-            row.add(left, BorderLayout.WEST);
-            Color lc = LEVEL_COLORS.getOrDefault(p.level, Theme.MUTED);
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#E8EEF8;font-size:13.5px'>").append(esc(p.name)).append("</b>")
-                    .append("<span style='color:#8FA3C0'>  PID ").append(p.pid).append("</span><br>");
-            sub.append("<span style='color:").append(hex(lc)).append("'>").append(esc(p.verdict)).append("</span>");
-            sub.append("<span style='color:#92A4BF'> — ").append(esc(p.about)).append("</span>");
-            sub.append("<br><span style='color:#9FB3CE'>Запустил: ").append(esc(p.whoLaunched())).append("</span>");
-            if (!p.company.isEmpty() || !p.description.isEmpty()) {
-                sub.append("<br><span style='color:#7F94B2'>Издатель: ").append(esc(p.company.isEmpty() ? "не указан" : p.company));
-                if (!p.description.isEmpty()) sub.append(" · ").append(esc(p.description));
-                sub.append("</span>");
-            }
-            if (!p.cmdline.isEmpty()) {
-                String cl = p.cmdline.length() > 150 ? p.cmdline.substring(0, 149) + "…" : p.cmdline;
-                sub.append("<br><span style='font-family:Consolas;font-size:11px;color:#6F83A0'>Запуск: ").append(esc(cl)).append("</span>");
-            }
-            String pkey = p.path == null ? "" : p.path.toLowerCase(Locale.ROOT);
-            if (!pkey.isEmpty()) {
-                Antivirus.ScanResult avr = avByPath.get(pkey);
-                if (avr != null) {
-                    sub.append("<br><span style='color:").append(avr.color).append("'>🛡 ").append(esc(avr.shortText)).append("</span>");
-                }
-                VirusTotal.VtResult vtr = vtByPath.get(pkey);
-                if (vtr != null) {
-                    sub.append("  <span style='color:").append(vtr.color).append("'>VT: ").append(esc(vtr.verdict)).append("</span>");
-                }
-            }
-            String pathText = p.path.isEmpty() ? "путь к файлу недоступен (системный процесс)" : p.path;
-            sub.append("<br><span style='font-family:Consolas;font-size:11.5px;color:#6F83A0'>").append(esc(pathText)).append("</span>");
-            row.add(Theme.htmlLabel(sub.toString(), 600, 12.5f, Theme.MUTED), BorderLayout.CENTER);
 
-            JLabel mem = Theme.plain(Utils.bytes(p.memBytes), 12.5f, Theme.TEXT);
-            mem.setFont(Theme.font(Font.BOLD, 12.5f));
-            mem.setHorizontalAlignment(SwingConstants.RIGHT);
-            row.add(mem, BorderLayout.EAST);
-            if (rowCb != null) Theme.bindRow(row, rowCb);
-            Theme.onRightClick(row, e -> showMenu(p, e));
-            Theme.addRow(listCard, row);
+            String d = p.company.isEmpty() ? esc(Cards.shorten(p.verdict, 40)) : esc(Cards.shorten(p.company, 40));
+
+            Cards.IconButton info = new Cards.IconButton("info", "Подробнее о процессе", null, () -> showDetails(p));
+            Cards.IconButton folder = new Cards.IconButton("openFolder", "Открыть папку программы", null, () -> openFolderFor(p));
+            folder.setEnabledAction(!p.path.isEmpty());
+            Cards.IconButton trash = critical ? null : new Cards.IconButton("trash", "Завершить процесс", Theme.DANGER, () -> killProcs(List.of(p)));
+            card.add(Cards.bottom(p.name, Utils.bytes(p.memBytes), Theme.NEON_PURPLE, d, info, folder, trash), BorderLayout.SOUTH);
+            if (!critical) Cards.installClick(card, () -> togglePid(p.pid));
+            Theme.onRightClick(card, e -> showMenu(p, e));
+            cardsPanel.add(card);
         }
         if (shown == 0) {
-            JLabel l = Theme.plain(all.isEmpty() ? "Список процессов пуст (не удалось получить данные)." : "По фильтру ничего не найдено.", 14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            listCard.add(l);
+            cardsPanel.add(Cards.emptyLabel(all.isEmpty() ? "Список процессов пуст (не удалось получить данные)." : "По фильтру ничего не найдено."));
         }
-        listCard.revalidate();
-        listCard.repaint();
+        Cards.finish(cardsPanel, shown == 0);
         revalidate();
         repaint();
         updateButtons();
@@ -415,7 +394,7 @@ public final class ProcessesPanel extends Page implements Screen {
     }
 
     private String avStatusText() {
-        return "🛡 " + Antivirus.stripText() + "  ·  VirusTotal: " + (VirusTotal.apiKey().isEmpty() ? "ключ не задан" : "ключ задан");
+        return Antivirus.stripText() + "  ·  VirusTotal: " + (VirusTotal.apiKey().isEmpty() ? "ключ не задан" : "ключ задан");
     }
 
     private void changeVtKey() {

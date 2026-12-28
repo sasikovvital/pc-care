@@ -304,6 +304,15 @@ public final class WinPython {
      * если деинсталлятора нет) и убирает записи PATH, указывающие на эту версию. Другие версии не затрагиваются.
      */
     public static String uninstallVersion(PyInstall py, Path session) {
+        InstallWatcher.beginUninstall();
+        try {
+            return uninstallVersionInner(py, session);
+        } finally {
+            InstallWatcher.endUninstall();
+        }
+    }
+
+    private static String uninstallVersionInner(PyInstall py, Path session) {
         StringBuilder log = new StringBuilder();
         List<WinSoftware.Program> progs = WinSoftware.listPrograms();
         WinSoftware.Program target = findUninstallProgram(py, progs);
@@ -312,10 +321,10 @@ public final class WinPython {
         if (cmd != null) {
             log.append("Запущен деинсталлятор версии: ").append(String.join(" ", cmd)).append("\n");
             Utils.run(cmd, 1800, Utils.OEM);
-            long deadline = System.currentTimeMillis() + 240_000L;
+            long deadline = System.currentTimeMillis() + 30_000L;
             while (System.currentTimeMillis() < deadline) {
                 if (!WinSoftware.regKeyExists(target.regPath)) { gone = true; break; }
-                try { Thread.sleep(2500); } catch (InterruptedException e) { break; }
+                try { Thread.sleep(500); } catch (InterruptedException e) { break; }
             }
             log.append(gone ? "Деинсталлятор завершил удаление.\n"
                     : "Удаление не подтверждено: запись версии осталась в реестре (деинсталлятор мог быть отменён или ещё работает).\n");

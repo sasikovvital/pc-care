@@ -17,9 +17,11 @@ import java.util.Set;
 @SuppressWarnings("serial")
 public final class PythonPanel extends Page implements Screen {
     // --- версии Python
-    private final Theme.RoundedPanel pyCard = Theme.listCard();
+    private final JPanel pyCards = Cards.grid();
     private final JLabel pyStatus = Theme.plain("", 12.5f, Theme.MUTED);
     private final Map<String, JCheckBox> pyChecks = new LinkedHashMap<>();
+    private final Map<String, Theme.RoundedPanel> pyCardByKey = new LinkedHashMap<>();
+    private final Map<String, Cards.Tile> pyTileByKey = new LinkedHashMap<>();
     private final Set<String> pySel = new LinkedHashSet<>();
     private final List<WinPython.PyInstall> pythons = new ArrayList<>();
     private final Theme.PillButton pyRefreshBtn = new Theme.PillButton("Найти версии", new Color(0x2A3A57), Theme.TEXT);
@@ -29,9 +31,11 @@ public final class PythonPanel extends Page implements Screen {
 
     // --- пакеты
     private final JLabel pkgTitle = Theme.plain("Пакеты: выберите версию Python", 13f, Theme.MUTED);
-    private final Theme.RoundedPanel pkgCard = Theme.listCard();
+    private final JPanel pkgCards = Cards.grid();
     private final JLabel pkgStatus = Theme.plain("", 12.5f, Theme.MUTED);
     private final Map<String, JCheckBox> pkgChecks = new LinkedHashMap<>();
+    private final Map<String, Theme.RoundedPanel> pkgCardByKey = new LinkedHashMap<>();
+    private final Map<String, Cards.Tile> pkgTileByKey = new LinkedHashMap<>();
     private final Set<String> pkgSel = new LinkedHashSet<>();
     private final List<WinPython.PyPackage> packages = new ArrayList<>();
     private final Theme.PillButton pkgRefreshBtn = new Theme.PillButton("Обновить пакеты", new Color(0x2A3A57), Theme.TEXT);
@@ -41,9 +45,11 @@ public final class PythonPanel extends Page implements Screen {
     private long pkgReq = 0;
 
     // --- PATH
-    private final Theme.RoundedPanel pathCard = Theme.listCard();
+    private final JPanel pathCards = Cards.grid();
     private final JLabel pathStatus = Theme.plain("", 12.5f, Theme.MUTED);
     private final Map<String, JCheckBox> pathChecks = new LinkedHashMap<>();
+    private final Map<String, Theme.RoundedPanel> pathCardByKey = new LinkedHashMap<>();
+    private final Map<String, Cards.Tile> pathTileByKey = new LinkedHashMap<>();
     private final Theme.PillButton pathRefreshBtn = new Theme.PillButton("Обновить PATH", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton pathAddBtn = new Theme.PillButton("Добавить программу в PATH…", Theme.ACCENT_DARK, Color.WHITE);
     private final Theme.PillButton pathRemoveBtn = new Theme.PillButton("Удалить из PATH", Theme.DANGER_DARK, Color.WHITE);
@@ -54,9 +60,8 @@ public final class PythonPanel extends Page implements Screen {
 
     public PythonPanel() {
         addL(Theme.screenHeader("🐍", "Python и PATH",
-                "Версии Python на компьютере, их пакеты (плагины) и переменная PATH пользователя: можно удалить отдельную версию или пакеты, а любую программу — добавить в PATH."));
-        gap(16);
-        addL(Theme.tip("Версии Python различаются по папкам установки: можно удалить одну версию (например, 3.12), не затрагивая остальные. Пакеты удаляются через pip только у выбранной версии; сам pip защищён от удаления. «Добавить в PATH» прописывает папку программы в PATH пользователя — это же лечит «сломанный» Python, который не находится из командной строки. Перед изменением PATH и удалением версии создаётся резервная копия в data\\backups."));
+                "Версии Python на компьютере, их пакеты (плагины) и переменная PATH пользователя: можно удалить отдельную версию или пакеты, а любую программу — добавить в PATH.",
+                "Версии Python различаются по папкам установки: можно удалить одну версию (например, 3.12), не затрагивая остальные. Пакеты удаляются через pip только у выбранной версии; сам pip защищён от удаления. «Добавить в PATH» прописывает папку программы в PATH пользователя — это же лечит «сломанный» Python, который не находится из командной строки. Перед изменением PATH и удалением версии создаётся резервная копия в data\\backups."));
         gap(16);
 
         // --- Версии Python
@@ -71,7 +76,7 @@ public final class PythonPanel extends Page implements Screen {
         gap(4);
         addL(pyStatus);
         gap(8);
-        addL(pyCard);
+        addL(pyCards);
         gap(18);
 
         // --- Пакеты
@@ -89,7 +94,7 @@ public final class PythonPanel extends Page implements Screen {
         gap(4);
         addL(pkgStatus);
         gap(8);
-        addL(pkgCard);
+        addL(pkgCards);
         gap(18);
 
         // --- PATH
@@ -103,7 +108,7 @@ public final class PythonPanel extends Page implements Screen {
         gap(4);
         addL(pathStatus);
         gap(8);
-        addL(pathCard);
+        addL(pathCards);
         gap(18);
 
         addL(Theme.h2("Результат"));
@@ -181,51 +186,64 @@ public final class PythonPanel extends Page implements Screen {
     }
 
     private void renderPythons() {
-        pyCard.removeAll();
+        pyCards.removeAll();
         pyChecks.clear();
-        if (pythons.isEmpty()) {
-            JLabel l = Theme.plain("Python не найден на этом компьютере. Если он установлен в нестандартную папку — проверьте, что в папке есть python.exe.", 14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            pyCard.add(l);
-        }
+        pyCardByKey.clear();
+        pyTileByKey.clear();
+        int shown = 0;
         for (WinPython.PyInstall p : pythons) {
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(9, 0, 9, 0));
-            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-            left.setOpaque(false);
-            JCheckBox cb = Theme.check("", pySel.contains(p.exe));
-            pyChecks.put(p.exe, cb);
+            shown++;
+            String key = p.exe;
+            boolean sel = pySel.contains(key);
+            Theme.RoundedPanel card = Cards.card(sel);
+            Cards.Tile tile = new Cards.Tile();
+            tile.icon = AppIcons.get(p.exe, 80, "Python");
+            tile.badge = "PYTHON";
+            tile.badgeColor = Theme.SUCCESS;
+            tile.selected = sel;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            pyCardByKey.put(key, card);
+            pyTileByKey.put(key, tile);
+
+            JCheckBox cb = Theme.check("", sel);
+            pyChecks.put(key, cb);
             cb.addItemListener(e -> {
-                if (cb.isSelected()) pySel.add(p.exe);
-                else pySel.remove(p.exe);
+                if (cb.isSelected()) pySel.add(key);
+                else pySel.remove(key);
                 updatePyButtons();
+                Cards.refreshSelection(pyCardByKey, pyTileByKey, pySel);
                 if (cb.isSelected()) loadPackagesFor(p);
             });
-            left.add(cb);
-            JLabel pyIcon = new JLabel(AppIcons.get(p.exe, 24, "Python"));
-            pyIcon.setToolTipText(p.exe);
-            left.add(pyIcon);
-            row.add(left, BorderLayout.WEST);
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#E8EEF8;font-size:13.5px'>Python ").append(esc(p.version)).append("</b>")
-                    .append("<span style='color:#8FA3C0'>  ").append(esc(p.bits)).append("-бит</span>")
-                    .append(p.inPath ? "  <span style='color:#34D399'>в PATH</span>" : "  <span style='color:#F5C04A'>не в PATH</span>")
-                    .append("<br><span style='font-family:Consolas;font-size:11.5px;color:#6F83A0'>").append(esc(p.exe)).append("</span>");
-            if (!p.sitePackages.isEmpty()) {
-                sub.append("<br><span style='color:#92A4BF'>Пакеты (site-packages): ").append(esc(p.sitePackages)).append("</span>");
-            }
-            row.add(Theme.htmlLabel(sub.toString(), 640, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            Theme.bindRow(row, cb);
-            Theme.onRightClick(row, me -> showPyMenu(p, me));
-            Theme.addRow(pyCard, row);
+
+            String d = esc(p.bits) + "-бит" + (p.inPath ? " · в PATH" : " · не в PATH");
+            Cards.IconButton info = new Cards.IconButton("info", "Подробнее о Python", null, () -> showPyDetails(p));
+            Cards.IconButton folder = new Cards.IconButton("openFolder", "Открыть папку Python", null, () -> openDirByPath(p.dir));
+            folder.setEnabledAction(p.dir != null && !p.dir.isEmpty());
+            Cards.IconButton trash = new Cards.IconButton("trash", "Удалить версию…", Theme.DANGER, () -> removePythons(List.of(p)));
+            card.add(Cards.bottom("Python " + p.version, p.inPath ? "в PATH" : "не в PATH", p.inPath ? Theme.SUCCESS : Theme.WARN, d, info, folder, trash), BorderLayout.SOUTH);
+            Cards.installClick(card, () -> togglePy(key));
+            Theme.onRightClick(card, me -> showPyMenu(p, me));
+            pyCards.add(card);
         }
-        pyCard.revalidate();
-        pyCard.repaint();
+        if (shown == 0) {
+            pyCards.add(Cards.emptyLabel("Python не найден на этом компьютере. Если он установлен в нестандартную папку — проверьте, что в папке есть python.exe."));
+        }
+        Cards.finish(pyCards, shown == 0);
         revalidate();
         repaint();
         pyStatus.setText("Найдено версий: " + pythons.size());
         updatePyButtons();
+    }
+
+    private void showPyDetails(WinPython.PyInstall p) {
+        StringBuilder b = new StringBuilder();
+        b.append("<b style='font-size:14px'>Python ").append(esc(p.version)).append("</b> (").append(esc(p.bits)).append("-бит)<br><br>");
+        b.append("<b>В PATH:</b> ").append(p.inPath ? "да" : "нет").append("<br>");
+        b.append("<b>Путь к python.exe:</b><br><span style='font-family:Consolas;font-size:11.5px'>").append(esc(p.exe)).append("</span><br>");
+        if (p.dir != null && !p.dir.isEmpty()) b.append("<b>Папка:</b><br><span style='font-family:Consolas;font-size:11.5px'>").append(esc(p.dir)).append("</span><br>");
+        if (!p.sitePackages.isEmpty()) b.append("<b>Пакеты (site-packages):</b><br><span style='font-family:Consolas;font-size:11px'>").append(esc(p.sitePackages)).append("</span>");
+        Theme.info(this, "О Python", b.toString());
     }
 
     private void addSelectedToPath() {
@@ -331,13 +349,13 @@ public final class PythonPanel extends Page implements Screen {
         packages.clear();
         pkgSel.clear();
         pkgChecks.clear();
-        pkgCard.removeAll();
-        JLabel l = Theme.plain(message, 14f, Theme.MUTED);
-        l.setAlignmentX(Component.LEFT_ALIGNMENT);
-        l.setBorder(new EmptyBorder(14, 0, 14, 0));
-        pkgCard.add(l);
-        pkgCard.revalidate();
-        pkgCard.repaint();
+        pkgCardByKey.clear();
+        pkgTileByKey.clear();
+        pkgCards.removeAll();
+        pkgCards.add(Cards.emptyLabel(message));
+        Cards.finish(pkgCards, true);
+        pkgCards.revalidate();
+        pkgCards.repaint();
         pkgTitle.setText("Пакеты: " + message);
         pkgStatus.setText("");
         updatePkgButtons();
@@ -366,44 +384,50 @@ public final class PythonPanel extends Page implements Screen {
     }
 
     private void renderPackages() {
-        pkgCard.removeAll();
+        pkgCards.removeAll();
         pkgChecks.clear();
-        if (packages.isEmpty()) {
-            JLabel l = Theme.plain("Пакеты не найдены (возможно, pip недоступен для этой версии или пакеты ещё не устанавливались).", 14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            pkgCard.add(l);
-        }
+        pkgCardByKey.clear();
+        pkgTileByKey.clear();
+        int shown = 0;
         for (WinPython.PyPackage p : packages) {
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(7, 0, 7, 0));
+            shown++;
+            String key = p.name;
+            boolean sel = pkgSel.contains(key);
             boolean isPip = p.name.equalsIgnoreCase("pip");
-            JCheckBox rowCb = null;
-            if (isPip) {
-                JLabel lock = new JLabel(new Theme.EmojiIcon("🔒", 13));
-                lock.setForeground(Theme.MUTED);
-                row.add(lock, BorderLayout.WEST);
-            } else {
-                JCheckBox cb = Theme.check("", pkgSel.contains(p.name));
-                pkgChecks.put(p.name, cb);
-                rowCb = cb;
+            Theme.RoundedPanel card = Cards.card(sel);
+            Cards.Tile tile = new Cards.Tile();
+            tile.icon = AppIcons.get("", 80, p.name);
+            tile.badge = "ПАКЕТ";
+            tile.badgeColor = Theme.CYAN;
+            tile.selected = sel;
+            tile.locked = isPip;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            pkgCardByKey.put(key, card);
+            pkgTileByKey.put(key, tile);
+
+            if (!isPip) {
+                JCheckBox cb = Theme.check("", sel);
+                pkgChecks.put(key, cb);
                 cb.addItemListener(e -> {
-                    if (cb.isSelected()) pkgSel.add(p.name);
-                    else pkgSel.remove(p.name);
+                    if (cb.isSelected()) pkgSel.add(key);
+                    else pkgSel.remove(key);
                     updatePkgButtons();
+                    Cards.refreshSelection(pkgCardByKey, pkgTileByKey, pkgSel);
                 });
-                row.add(cb, BorderLayout.WEST);
             }
-            String sub = "<b style='color:#E8EEF8;font-size:13px'>" + esc(p.name) + "</b>"
-                    + "<span style='color:#8FA3C0'>  " + esc(p.version) + "</span>"
-                    + (isPip ? "  <span style='color:#F5C04A'>— менеджер пакетов, не удаляется</span>" : "");
-            row.add(Theme.htmlLabel(sub, 640, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            if (rowCb != null) Theme.bindRow(row, rowCb);
-            Theme.onRightClick(row, me -> showPkgMenu(p, me));
-            Theme.addRow(pkgCard, row);
+            String d = isPip ? "менеджер пакетов" : "пакет Python";
+            Cards.IconButton trash = isPip ? null : new Cards.IconButton("trash", "Удалить пакет…", Theme.DANGER, () -> removePackages(List.of(p)));
+            String badgeText = p.version == null || p.version.isEmpty() ? null : p.version;
+            card.add(Cards.bottom(p.name, badgeText, Theme.NEON_PURPLE, d, trash), BorderLayout.SOUTH);
+            if (!isPip) Cards.installClick(card, () -> togglePkg(key));
+            Theme.onRightClick(card, me -> showPkgMenu(p, me));
+            pkgCards.add(card);
         }
-        pkgCard.revalidate();
-        pkgCard.repaint();
+        if (shown == 0) {
+            pkgCards.add(Cards.emptyLabel("Пакеты не найдены (возможно, pip недоступен для этой версии или пакеты ещё не устанавливались)."));
+        }
+        Cards.finish(pkgCards, shown == 0);
         revalidate();
         repaint();
         pkgStatus.setText("Пакетов: " + packages.size());
@@ -491,35 +515,57 @@ public final class PythonPanel extends Page implements Screen {
     }
 
     private void renderPath() {
-        pathCard.removeAll();
+        pathCards.removeAll();
         pathChecks.clear();
-        if (pathEntries.isEmpty()) {
-            JLabel l = Theme.plain("PATH пользователя пуст — добавьте программу кнопкой «Добавить программу в PATH…».", 14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            pathCard.add(l);
-        }
+        pathCardByKey.clear();
+        pathTileByKey.clear();
+        int shown = 0;
         for (String e : pathEntries) {
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(7, 0, 7, 0));
+            shown++;
+            Theme.RoundedPanel card = Cards.card(false);
+            Cards.Tile tile = new Cards.Tile();
+            tile.glyph = "folder";
+            tile.badge = "PATH";
+            tile.badgeColor = Theme.ACCENT;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            pathCardByKey.put(e, card);
+            pathTileByKey.put(e, tile);
+
             JCheckBox cb = Theme.check("", false);
             pathChecks.put(e, cb);
-            cb.addItemListener(ev -> updatePathButtons());
-            row.add(cb, BorderLayout.WEST);
-            boolean exists = false;
-            try { exists = Files.exists(Path.of(e.replace("\"", "").trim())); } catch (Exception ignored) {}
-            String sub = "<span style='font-family:Consolas;font-size:12px;color:#CBD5E1'>" + esc(e) + "</span>"
-                    + (exists ? "" : "  <span style='color:#F5C04A'>— папка не найдена</span>");
-            JLabel l = Theme.htmlLabel(sub, 640, 12.5f, Theme.MUTED);
-            l.setToolTipText(e);
-            row.add(l, BorderLayout.CENTER);
-            final String pathEntry = e;
-            Theme.bindRow(row, cb);
-            Theme.onRightClick(row, me -> showPathMenu(pathEntry, me));
-            Theme.addRow(pathCard, row);
+            cb.addItemListener(ev -> {
+                updatePathButtons();
+                tile.selected = cb.isSelected();
+                tile.repaint();
+                card.setBorderColor(cb.isSelected() ? Theme.ACCENT : Theme.BORDER_SOFT);
+                card.repaint();
+            });
+
+            boolean ex = false;
+            try { ex = Files.exists(Path.of(e.replace("\"", "").trim())); } catch (Exception ignored) {}
+            final boolean exists = ex;
+            final String norm = e.replace("\"", "").trim();
+            String name = norm;
+            try { Path pp = Path.of(norm); if (pp.getFileName() != null) name = pp.getFileName().toString(); } catch (Exception ignored) {}
+            String d = "<span style='font-family:Consolas;font-size:11px;color:#B8C0D6'>" + esc(Cards.shorten(norm, 40)) + "</span>";
+            Cards.IconButton info = new Cards.IconButton("info", "Подробнее о записи PATH", null,
+                    () -> Theme.info(this, "Запись PATH", "<b>" + esc(norm) + "</b><br><br>" + (exists ? "Папка существует." : "Папка не найдена.")));
+            Cards.IconButton folder = new Cards.IconButton("openFolder", "Открыть папку", null, () -> openDirByPath(e));
+            folder.setEnabledAction(exists);
+            Cards.IconButton trash = new Cards.IconButton("trash", "Удалить из PATH…", Theme.DANGER, () -> {
+                if (!cb.isSelected()) cb.setSelected(true);
+                removePaths(List.of(e));
+            });
+            card.add(Cards.bottom(name, exists ? "есть" : "нет", exists ? Theme.SUCCESS : Theme.WARN, d, info, folder, trash), BorderLayout.SOUTH);
+            Cards.installClick(card, () -> togglePath(e));
+            Theme.onRightClick(card, me -> showPathMenu(e, me));
+            pathCards.add(card);
         }
-        pathCard.revalidate();
-        pathCard.repaint();
+        if (shown == 0) {
+            pathCards.add(Cards.emptyLabel("PATH пользователя пуст — добавьте программу кнопкой «Добавить программу в PATH…»."));
+        }
+        Cards.finish(pathCards, shown == 0);
         revalidate();
         repaint();
         pathStatus.setText("Записей в PATH пользователя: " + pathEntries.size());

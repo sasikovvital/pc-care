@@ -115,7 +115,7 @@ public final class InstallerAlert {
         center.setOpaque(false);
         center.setLayout(new BoxLayout(center, BoxLayout.Y_AXIS));
 
-        String msg = "<b style='font-size:15px'>" + esc(info.name) + "</b> <span style='color:#8EA3C4'>(PID " + info.pid + ")</span><br><br>"
+        String msg = "<b style='font-size:15px'>" + esc(info.name) + "</b> <span style='color:#7C86A2'>(PID " + info.pid + ")</span><br><br>"
                 + "<b>Что это:</b> исполняемый файл, похожий на установщик.<br>"
                 + "<b>Кто запустил:</b> " + esc(info.parent) + "<br>"
                 + "<b>Путь к файлу:</b><br><span style='font-family:Consolas;font-size:11.5px'>"
@@ -128,15 +128,16 @@ public final class InstallerAlert {
         center.add(Box.createVerticalStrut(10));
 
         JLabel sigLbl = Theme.plain("Подпись файла: проверяется…", 12.5f, Theme.MUTED);
-        sigLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
-        center.add(sigLbl);
+        JPanel sigRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        sigRow.setOpaque(false);
+        sigRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        sigRow.add(sigLbl);
+        sigRow.add(Theme.helpButton("Обнаружен установщик",
+                "Что может делать: распаковывать и записывать файлы программы, создавать ярлыки, ключи реестра, службы и элементы автозагрузки. PC Care уже следит за запуском и после завершения покажет изменения в разделе «Программы»."
+                        + "<br><br><b>В доверенные</b> — файл попадёт в белый список, и PC Care больше не будет показывать уведомления и перехватывать этот установщик."
+                        + "<br><b>Заблокировать</b> — процесс будет остановлен, файл попадёт в чёрный список, и уведомления по нему больше не появятся."));
+        center.add(sigRow);
         center.add(Box.createVerticalStrut(10));
-
-        JPanel tip = Theme.tip("Что может делать: распаковывать и записывать файлы программы, создавать ярлыки, ключи реестра, службы и элементы автозагрузки. PC Care уже следит за запуском и после завершения покажет изменения в разделе «Программы»."
-                + "<br><br><b>В доверенные</b> — файл попадёт в белый список, и PC Care больше не будет показывать уведомления и перехватывать этот установщик."
-                + "<br><b>Заблокировать</b> — процесс будет остановлен, файл попадёт в чёрный список, и уведомления по нему больше не появятся.");
-        tip.setAlignmentX(Component.LEFT_ALIGNMENT);
-        center.add(tip);
         root.add(center, BorderLayout.CENTER);
 
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));

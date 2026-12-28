@@ -19,28 +19,22 @@ import java.util.Set;
 
 /** Экран «Программы»: установленные программы, удаление с поиском и очисткой следов. */
 @SuppressWarnings("serial")
-public final class ProgramsPanel extends Page implements Screen {
-    private final Theme.RoundedPanel listCard = Theme.listCard();
-    private final JTextField filterField = new JTextField();
-    private final Map<String, JCheckBox> checks = new LinkedHashMap<>();
+public final class ProgramsPanel extends Page implements Screen, Searchable {
+    private String searchQuery = "";
+
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        renderList();
+    }
+    private final JPanel cardsPanel = new JPanel(new GridLayout(0, 4, 14, 14));
+    private final Map<String, Theme.RoundedPanel> cardByKey = new LinkedHashMap<>();
+    private final Map<String, ProgramTile> tileByKey = new LinkedHashMap<>();
     private final Set<String> selected = new LinkedHashSet<>();
-    private final Theme.PillButton refreshBtn = new Theme.PillButton("Обновить список", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton removeBtn = new Theme.PillButton("Удалить программу…", Theme.DANGER_DARK, Color.WHITE);
-    private final Theme.PillButton batchBtn = new Theme.PillButton("Пакетное удаление…", new Color(0x7A2E2E), Color.WHITE);
-    private final Theme.PillButton trackBtn = new Theme.PillButton("Установка с отслеживанием…", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton trackedBtn = new Theme.PillButton("Записи установок", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton snapshotBtn = new Theme.PillButton("Запомнить снимок ПК", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton compareSnapshotBtn = new Theme.PillButton("Сравнить со снимком", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton tracesBtn = new Theme.PillButton("Следы песочницы", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton sandboxBtn = new Theme.PillButton("Песочница с откатом…", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton autoWatchBtn = new Theme.PillButton("Автоперехват: вкл", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton isoBtn = new Theme.PillButton("Изолированная установка…", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton clamBtn = new Theme.PillButton("ClamAV…", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton avBtn = new Theme.PillButton("Проверить подпись", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton vtBtn = new Theme.PillButton("Проверить VirusTotal", new Color(0x2A3A57), Theme.TEXT);
-    private final Theme.PillButton vtKeyBtn = new Theme.PillButton("Ключ VirusTotal…", new Color(0x2A3A57), Theme.TEXT);
-    private final JPanel avRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-    private final JLabel avStatus = Theme.plain("", 12f, Theme.MUTED);
+    private final Theme.MenuButton checkMenuBtn;
+    private final Theme.MenuButton installMenuBtn;
+    private final Theme.MenuButton snapshotMenuBtn;
+    private final Theme.MenuButton listMenuBtn;
     private final Map<String, Antivirus.ScanResult> avByPath = new HashMap<>();
     private final Map<String, VirusTotal.VtResult> vtByPath = new HashMap<>();
     private final JLabel status = Theme.plain("", 12.5f, Theme.MUTED);
@@ -51,94 +45,75 @@ public final class ProgramsPanel extends Page implements Screen {
 
     public ProgramsPanel() {
         addL(Theme.screenHeader("🧰", "Программы",
-                "Установленные программы Windows. Удаление — штатным деинсталлятором, затем поиск и очистка оставшихся следов: папок, ярлыков и ключей реестра."));
-        gap(16);
-        addL(Theme.tip("Отметьте одну программу и нажмите «Удалить программу…». Сначала запустится её штатный деинсталлятор (может открыться отдельное окно). После удаления программа найдёт остатки — папки в AppData, ярлыки в меню «Пуск» и на рабочем столе, ключи реестра — и покажет списком: вы сами решите, что чистить. Явные следы отмечены заранее, совпадения по названию — нет. Ключи реестра перед удалением экспортируются в data\\backups. Удаление программы необратимо."));
-        gap(12);
+                "Установленные программы Windows. Удаление — штатным деинсталлятором, затем поиск и очистка оставшихся следов: папок, ярлыков и ключей реестра.",
+                "Отметьте одну программу и выберите «Список и удаление» → «Удалить программу…». Сначала запустится её штатный деинсталлятор (может открыться отдельное окно). После удаления программа найдёт остатки — папки в AppData, ярлыки в меню «Пуск» и на рабочем столе, ключи реестра — и покажет списком: вы сами решите, что чистить. Явные следы отмечены заранее, совпадения по названию — нет. Ключи реестра перед удалением экспортируются в data\\backups. Удаление программы необратимо."));
+        gap(10);
 
-        avRow.setOpaque(false);
-        avStatus.setText(avStatusText());
-        avRow.add(avStatus);
-        addL(avRow);
-        gap(4);
-        addL(Theme.groupTitle("Проверка программ"));
-        gap(4);
-        addL(Theme.buttonGrid(4, avBtn, vtBtn, clamBtn, vtKeyBtn));
-        gap(12);
-
-        filterField.setBackground(Theme.INPUT);
-        filterField.setForeground(Theme.TEXT);
-        filterField.setCaretColor(Theme.TEXT);
-        filterField.setFont(Theme.font(Font.PLAIN, 13.5f));
-        filterField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER, 1, true),
-                new EmptyBorder(8, 12, 8, 12)));
-        filterField.setPreferredSize(new Dimension(300, 36));
-        filterField.setToolTipText("Фильтр по названию или издателю");
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { renderList(); }
-            @Override public void removeUpdate(DocumentEvent e) { renderList(); }
-            @Override public void changedUpdate(DocumentEvent e) { renderList(); }
-        });
+        Color bg = new Color(0x2A3A57);
+        checkMenuBtn = new Theme.MenuButton("Проверка", bg, Theme.TEXT, "shield", this::buildCheckMenu);
+        installMenuBtn = new Theme.MenuButton("Установка", bg, Theme.TEXT, "download", this::buildInstallMenu);
+        snapshotMenuBtn = new Theme.MenuButton("Снимок и следы", bg, Theme.TEXT, "save", this::buildSnapshotMenu);
+        listMenuBtn = new Theme.MenuButton("Список и удаление", bg, Theme.TEXT, "trash", this::buildListMenu);
+        addL(Theme.buttonGrid(4, checkMenuBtn, installMenuBtn, snapshotMenuBtn, listMenuBtn));
+        gap(8);
 
         JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         filterRow.setOpaque(false);
-        filterRow.add(Theme.plain("Поиск:", 13f, Theme.MUTED));
-        filterRow.add(filterField);
         filterRow.add(status);
         addL(filterRow);
-        gap(8);
+        gap(10);
 
-        refreshBtn.addActionListener(e -> reload());
-        removeBtn.addActionListener(e -> removeSelected());
-        removeBtn.setEnabled(false);
-        batchBtn.addActionListener(e -> showBatchDialog());
-        trackBtn.addActionListener(e -> trackInstall());
-        trackedBtn.addActionListener(e -> showTrackedDialog());
-        snapshotBtn.addActionListener(e -> rememberPcSnapshot());
-        compareSnapshotBtn.addActionListener(e -> comparePcSnapshot());
-        tracesBtn.addActionListener(e -> SandboxTraces.showDialog(this, this::reload));
-        sandboxBtn.addActionListener(e -> sandboxInstall());
-        autoWatchBtn.addActionListener(e -> toggleAutoWatch());
-        isoBtn.addActionListener(e -> showIsoSandboxDialog());
-        clamBtn.addActionListener(e -> ClamAvUi.showDialog(SwingUtilities.getWindowAncestor(this), this::scanSelectedClam));
-        avBtn.addActionListener(e -> scanSelectedPrograms());
-        vtBtn.addActionListener(e -> vtCheckSelectedPrograms());
-        vtKeyBtn.addActionListener(e -> changeVtKey());
         InstallWatcher.setListener(this::onAutoTracked);
-        avBtn.setToolTipText("Проверить цифровую подпись выбранных программ и Защитником Windows");
-        vtBtn.setToolTipText("Проверить выбранные программы в VirusTotal (нужен API-ключ)");
-        clamBtn.setToolTipText("Открыть ClamAV: настройка, обновление баз и проверка выбранных программ");
-        trackBtn.setToolTipText("Установить программу в систему с записью изменений и отчётом");
-        sandboxBtn.setToolTipText("Песочница PC Care: установка с записью изменений и откатом");
-        isoBtn.setToolTipText("Windows Sandbox, портативный Sandboxie Plus или песочница PC Care");
-        snapshotBtn.setToolTipText("Сохранить исходное состояние ПК в data\\snapshots\\pc-snapshot.txt");
-        compareSnapshotBtn.setToolTipText("Сравнить текущее состояние ПК с сохранённым снимком");
 
-        addL(Theme.groupTitle("Список и удаление"));
-        gap(4);
-        addL(Theme.buttonGrid(3, refreshBtn, removeBtn, batchBtn));
-        gap(12);
-        addL(Theme.groupTitle("Установка программ"));
-        gap(4);
-        addL(Theme.buttonGrid(3, trackBtn, sandboxBtn, isoBtn));
-        gap(12);
-        addL(Theme.groupTitle("Снимок ПК, автоперехват и следы"));
-        gap(4);
-        addL(Theme.buttonGrid(3, snapshotBtn, compareSnapshotBtn, autoWatchBtn, trackedBtn, tracesBtn));
-        gap(10);
-        JLabel watchNote = Theme.htmlLabel("В комплекте PC Care уже есть портативный Sandboxie Plus (запускается автоматически при необходимости; если PC Care от администратора — без UAC, иначе один запрос UAC) и открытый антивирус ClamAV с базами; Windows Sandbox включается в Windows Pro/Enterprise. Песочница PC Care (снимок и откат) доступна всегда.", 760, 12f, Theme.MUTED);
-        watchNote.setAlignmentX(Component.LEFT_ALIGNMENT);
-        addL(watchNote);
-        gap(10);
-
-        addL(listCard);
+        cardsPanel.setOpaque(false);
+        cardsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        addL(cardsPanel);
         gap(14);
         addL(Theme.outputCard(out, 190));
         out.setText("Здесь появится ход удаления, очистки следов и антивирусных проверок.");
+    }
 
-        javax.swing.Timer avTimer = new javax.swing.Timer(2500, e -> avStatus.setText(avStatusText()));
-        avTimer.start();
+    private void buildCheckMenu(JPopupMenu pm) {
+        boolean en = !busy;
+        pm.add(Theme.item(avStatusText(), null, false));
+        pm.add(Theme.menuSeparator());
+        pm.add(Theme.item("Проверить подпись", this::scanSelectedPrograms, en));
+        pm.add(Theme.item("Проверить VirusTotal", this::vtCheckSelectedPrograms, en));
+        pm.add(Theme.item(ClamAv.available() ? "Проверить ClamAV" : "ClamAV…",
+                () -> ClamAvUi.showDialog(SwingUtilities.getWindowAncestor(this), this::scanSelectedClam), en));
+        pm.add(Theme.item("Ключ VirusTotal…", this::changeVtKey, true));
+    }
+
+    private void buildInstallMenu(JPopupMenu pm) {
+        boolean en = !busy;
+        pm.add(Theme.item("Установка с отслеживанием…", this::trackInstall, en));
+        pm.add(Theme.item("Песочница с откатом…", this::sandboxInstall, en));
+        pm.add(Theme.item("Изолированная установка…", this::showIsoSandboxDialog, en));
+    }
+
+    private void buildSnapshotMenu(JPopupMenu pm) {
+        boolean en = !busy;
+        boolean hasSnap = InstallTracker.hasSnapshot();
+        int tracked = InstallTracker.list().size();
+        int traceCount = SandboxTraces.traceCount();
+        pm.add(Theme.item(hasSnap ? "Обновить снимок ПК" : "Запомнить снимок ПК", this::rememberPcSnapshot, en));
+        pm.add(Theme.item("Сравнить со снимком", this::comparePcSnapshot, en));
+        pm.add(Theme.menuSeparator());
+        pm.add(Theme.item(tracked > 0 ? "Записи установок (" + tracked + ")" : "Записи установок", this::showTrackedDialog, en));
+        pm.add(Theme.item(traceCount > 0 ? "Следы песочницы (" + traceCount + ")" : "Следы песочницы",
+                () -> SandboxTraces.showDialog(this, this::reload), en));
+        pm.add(Theme.menuSeparator());
+        pm.add(Theme.item("Автоперехват: " + (InstallWatcher.autoEnabled() ? "вкл" : "выкл"), this::toggleAutoWatch, en));
+    }
+
+    private void buildListMenu(JPopupMenu pm) {
+        boolean en = !busy;
+        boolean sel = findSelected() != null;
+        pm.add(Theme.item("Обновить список", this::reload, en));
+        pm.add(Theme.menuSeparator());
+        pm.add(Theme.item("Удалить программу…", this::removeSelected, en && sel));
+        pm.add(Theme.item("Пакетное удаление…", this::showBatchDialog, en));
+        pm.add(Theme.item("Принудительное удаление…", this::forcedUninstall, en));
     }
 
     @Override
@@ -167,26 +142,17 @@ public final class ProgramsPanel extends Page implements Screen {
         };
     }
 
-    private void setBusy(boolean b) {
-        if (b && !busy) TraySupport.beginBusy("операция в разделе «Программы»");
+    private void setBusy(boolean b) { setBusy(b, null); }
+
+    private void setBusy(boolean b, String reason) {
+        if (b && !busy) TraySupport.beginBusy(reason == null || reason.isBlank() ? "операция в разделе «Программы»" : reason);
         else if (!b && busy) TraySupport.endBusy();
         busy = b;
-        refreshBtn.setEnabled(!b);
-        refreshBtn.setText(b ? "Подождите…" : "Обновить список");
-        batchBtn.setEnabled(!b);
-        trackBtn.setEnabled(!b);
-        sandboxBtn.setEnabled(!b);
-        trackedBtn.setEnabled(!b);
-        snapshotBtn.setEnabled(!b);
-        compareSnapshotBtn.setEnabled(!b);
-        tracesBtn.setEnabled(!b);
-        autoWatchBtn.setEnabled(!b);
-        isoBtn.setEnabled(!b);
-        clamBtn.setEnabled(!b);
-        avBtn.setEnabled(!b);
-        vtBtn.setEnabled(!b);
-        if (b) removeBtn.setEnabled(false);
-        else updateButtons();
+        checkMenuBtn.setEnabled(!b);
+        installMenuBtn.setEnabled(!b);
+        snapshotMenuBtn.setEnabled(!b);
+        listMenuBtn.setEnabled(!b);
+        if (!b) updateButtons();
     }
 
     private void reload() {
@@ -235,104 +201,236 @@ public final class ProgramsPanel extends Page implements Screen {
         return null;
     }
 
+    private static String shorten(String s, int max) {
+        if (s == null) return "";
+        String t = s.replace("\r", " ").replace("\n", " ").trim();
+        return t.length() > max ? t.substring(0, max - 1) + "…" : t;
+    }
+
     private void renderList() {
-        listCard.removeAll();
-        checks.clear();
-        String q = filterField.getText() == null ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        cardsPanel.removeAll();
+        cardByKey.clear();
+        tileByKey.clear();
+        String q = searchQuery;
         int shown = 0;
         for (WinSoftware.Program p : all) {
             if (!q.isEmpty() && !p.name.toLowerCase(Locale.ROOT).contains(q) && !p.publisher.toLowerCase(Locale.ROOT).contains(q)) continue;
             shown++;
-            String key = p.regPath;
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(9, 0, 9, 0));
-            JCheckBox cb = Theme.check("", selected.contains(key));
-            checks.put(key, cb);
-            cb.addItemListener(e -> {
-                if (cb.isSelected()) {
-                    for (Map.Entry<String, JCheckBox> en : checks.entrySet()) {
-                        if (!en.getKey().equals(key) && en.getValue().isSelected()) en.getValue().setSelected(false);
-                    }
-                    selected.clear();
-                    selected.add(key);
-                } else {
-                    selected.remove(key);
-                }
-                updateButtons();
-            });
-            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-            left.setOpaque(false);
-            left.add(cb);
-            String iconSrc;
-            synchronized (iconSources) { iconSrc = iconSources.get(key); }
-            left.add(new JLabel(AppIcons.get(iconSrc == null ? "" : iconSrc, 26, p.name)));
-            row.add(left, BorderLayout.WEST);
-
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#E8EEF8;font-size:13.5px'>").append(esc(p.name)).append("</b><br>");
-            List<String> meta = new ArrayList<>();
-            if (!p.publisher.isEmpty()) meta.add(esc(p.publisher));
-            if (!p.version.isEmpty()) meta.add("v" + esc(p.version));
-            if (p.sizeKb > 0) meta.add(Utils.bytes(p.sizeKb * 1024));
-            if (!meta.isEmpty()) sub.append("<span style='color:#92A4BF'>").append(String.join(" · ", meta)).append("</span>");
-            String purpose = WinSoftware.purposeOf(p);
-            if (purpose.length() > 170) purpose = purpose.substring(0, 169) + "…";
-            sub.append("<br><span style='color:#9FB3CE'>Для чего: ").append(esc(purpose)).append("</span>");
-            String exeKey = iconSrc == null ? "" : iconSrc.toLowerCase(Locale.ROOT);
-            if (!exeKey.isEmpty()) {
-                Antivirus.ScanResult avr = avByPath.get(exeKey);
-                if (avr != null) sub.append("<br><span style='color:").append(avr.color).append("'>🛡 ").append(esc(avr.shortText)).append("</span>");
-                VirusTotal.VtResult vtr = vtByPath.get(exeKey);
-                if (vtr != null) sub.append("  <span style='color:").append(vtr.color).append("'>VT: ").append(esc(vtr.verdict)).append("</span>");
-            }
-            if (!p.installLocation.isEmpty()) {
-                sub.append("<br><span style='font-family:Consolas;font-size:11.5px;color:#6F83A0'>").append(esc(p.installLocation)).append("</span>");
-            }
-            row.add(Theme.htmlLabel(sub.toString(), 620, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            Theme.bindRow(row, cb);
-            Theme.onRightClick(row, me -> showMenu(p, me));
-            Theme.addRow(listCard, row);
+            cardsPanel.add(makeProgramCard(p));
         }
         if (shown == 0) {
+            cardsPanel.setLayout(new GridLayout(1, 1, 0, 0));
             JLabel l = Theme.plain(all.isEmpty() ? "Установленные программы не найдены." : "По фильтру ничего не найдено.", 14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            listCard.add(l);
+            l.setHorizontalAlignment(SwingConstants.CENTER);
+            l.setBorder(new EmptyBorder(24, 0, 24, 0));
+            cardsPanel.add(l);
+        } else {
+            cardsPanel.setLayout(new GridLayout(0, 4, 14, 14));
         }
-        listCard.revalidate();
-        listCard.repaint();
+        cardsPanel.revalidate();
+        cardsPanel.repaint();
+        cardsPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, cardsPanel.getPreferredSize().height));
         revalidate();
         repaint();
         updateButtons();
     }
 
+    /** Карточка программы в стиле галереи: визуал с иконкой, название, мини-описание, вес и кнопки. */
+    private JComponent makeProgramCard(WinSoftware.Program p) {
+        String key = p.regPath;
+        boolean sel = selected.contains(key);
+        Theme.RoundedPanel card = new Theme.RoundedPanel(14, Theme.CARD, sel ? Theme.ACCENT : Theme.BORDER_SOFT);
+        card.setLayout(new BorderLayout(0, 8));
+        card.setBorder(new EmptyBorder(9, 9, 9, 9));
+        card.setPreferredSize(new Dimension(258, 262));
+
+        String iconSrc;
+        synchronized (iconSources) { iconSrc = iconSources.get(key); }
+        ImageIcon icon = AppIcons.get(iconSrc == null ? "" : iconSrc, 80, p.name);
+
+        ProgramTile tile = new ProgramTile();
+        tile.icon = icon;
+        tile.selected = sel;
+        tile.badge = "ПРОГРАММА";
+        tile.badgeColor = Theme.ACCENT;
+        tile.setPreferredSize(new Dimension(240, 150));
+        card.add(tile, BorderLayout.CENTER);
+        cardByKey.put(key, card);
+        tileByKey.put(key, tile);
+
+        JPanel bottom = new JPanel(new BorderLayout(0, 4));
+        bottom.setOpaque(false);
+
+        String purpose = WinSoftware.purposeOf(p);
+        JPanel top = new JPanel(new BorderLayout(6, 0));
+        top.setOpaque(false);
+        JLabel title = new JLabel(shorten(p.name, 26));
+        title.setFont(Theme.font(Font.BOLD, 15f));
+        title.setForeground(Theme.TEXT);
+        top.add(title, BorderLayout.CENTER);
+        String sizeText = p.sizeKb > 0 ? Utils.bytes(p.sizeKb * 1024) : "—";
+        top.add(sizeBadge(sizeText), BorderLayout.EAST);
+        bottom.add(top, BorderLayout.NORTH);
+
+        String pubText = p.publisher == null || p.publisher.isBlank() ? "" : shorten(p.publisher, 40);
+        JLabel desc = Theme.htmlLabel(esc(pubText), 236, 12.5f, Theme.TEXT_2);
+        desc.setToolTipText("Для чего: " + purpose);
+        bottom.add(desc, BorderLayout.CENTER);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
+        actions.setOpaque(false);
+        actions.add(new CardIconButton("info", "Подробнее о программе", false, () -> showDetails(p)));
+        actions.add(new CardIconButton("openFolder", "Открыть папку установки", false, () -> openProgramFolder(p)));
+        actions.add(new CardIconButton("trash", "Удалить программу…", true, () -> { selectProgram(p); removeSelected(); }));
+        bottom.add(actions, BorderLayout.SOUTH);
+        card.add(bottom, BorderLayout.SOUTH);
+
+        StringBuilder tip = new StringBuilder("<html><b>").append(esc(shorten(p.name, 70))).append("</b><br>");
+        List<String> m = new ArrayList<>();
+        if (!p.publisher.isEmpty()) m.add(esc(p.publisher));
+        if (!p.version.isEmpty()) m.add("v" + esc(p.version));
+        if (p.sizeKb > 0) m.add(Utils.bytes(p.sizeKb * 1024));
+        if (!m.isEmpty()) tip.append("<span style='color:#92A4BF'>").append(String.join(" · ", m)).append("</span><br>");
+        tip.append("Для чего: ").append(esc(purpose));
+        if (!p.installLocation.isEmpty()) tip.append("<br><span style='color:#6F83A0'>").append(esc(p.installLocation)).append("</span>");
+        tip.append("</html>");
+        card.setToolTipText(tip.toString());
+
+        java.awt.event.MouseAdapter click = new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) return;
+                if (selected.contains(key)) selected.remove(key);
+                else { selected.clear(); selected.add(key); }
+                refreshSelection();
+                updateButtons();
+            }
+        };
+        card.addMouseListener(click);
+        tile.addMouseListener(click);
+        Theme.onRightClick(card, me -> showMenu(p, me));
+        return card;
+    }
+
+    /** Бейдж с весом программы (как «PNG» в галерее). */
+    private static JComponent sizeBadge(String text) {
+        Theme.RoundedPanel p = new Theme.RoundedPanel(10, Theme.alpha(Theme.ACCENT, 40), Theme.alpha(Theme.ACCENT, 190));
+        p.setLayout(new BorderLayout());
+        p.setBorder(new EmptyBorder(2, 9, 2, 9));
+        JLabel l = Theme.plain(text, 11.5f, Theme.NEON_PURPLE);
+        p.add(l, BorderLayout.CENTER);
+        return p;
+    }
+
+    private void refreshSelection() {
+        for (Map.Entry<String, Theme.RoundedPanel> en : cardByKey.entrySet()) {
+            boolean s = selected.contains(en.getKey());
+            en.getValue().setBorderColor(s ? Theme.ACCENT : Theme.BORDER_SOFT);
+            en.getValue().repaint();
+            ProgramTile t = tileByKey.get(en.getKey());
+            if (t != null) { t.selected = s; t.repaint(); }
+        }
+    }
+
     private void updateButtons() {
         if (busy) return;
         WinSoftware.Program sel = findSelected();
-        removeBtn.setEnabled(sel != null);
-        removeBtn.setText(sel != null ? "Удалить программу…" : "Удалить программу…");
         status.setText("Установлено программ: " + all.size() + (sel != null ? " · выбрано: «" + (sel.name.length() > 34 ? sel.name.substring(0, 33) + "…" : sel.name) + "»" : " · выбрано: 0"));
-        int tracked = InstallTracker.list().size();
-        trackedBtn.setText(tracked > 0 ? "Записи установок (" + tracked + ")" : "Записи установок");
-        boolean hasSnap = InstallTracker.hasSnapshot();
-        snapshotBtn.setText(hasSnap ? "Обновить снимок ПК" : "Запомнить снимок ПК");
-        snapshotBtn.setToolTipText("Сохранить исходное состояние ПК в data\\snapshots\\pc-snapshot.txt");
-        compareSnapshotBtn.setText("Сравнить со снимком");
-        compareSnapshotBtn.setToolTipText(hasSnap ? InstallTracker.snapshotInfo() : "Сначала нажмите «Запомнить снимок ПК»");
-        int traceCount = SandboxTraces.traceCount();
-        tracesBtn.setText(traceCount > 0 ? "Следы песочницы (" + traceCount + ")" : "Следы песочницы");
-        tracesBtn.setToolTipText(traceCount > 0 ? SandboxTraces.summary() : "Следов из песочницы пока нет");
-        autoWatchBtn.setText("Автоперехват: " + (InstallWatcher.autoEnabled() ? "вкл" : "выкл"));
-        clamBtn.setText(ClamAv.available() ? "Проверить ClamAV" : "ClamAV…");
     }
 
     private void selectProgram(WinSoftware.Program p) {
-        JCheckBox cb = checks.get(p.regPath);
-        if (cb != null) cb.setSelected(true);
-        else {
-            selected.clear();
-            selected.add(p.regPath);
-            updateButtons();
+        selected.clear();
+        selected.add(p.regPath);
+        refreshSelection();
+        updateButtons();
+    }
+
+    /** Визуал карточки: тёмный градиент, крупная иконка программы, бейдж и кружок выбора. */
+    private static final class ProgramTile extends JComponent {
+        ImageIcon icon;
+        String badge = "";
+        Color badgeColor = Theme.ACCENT;
+        boolean selected;
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Theme.prep(g0);
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) { g.dispose(); return; }
+            Theme.gradientRound(g, 0, 0, w, h, 10, new Color(0x21193A), new Color(0x141322), false);
+            if (icon != null && icon.getIconWidth() > 0 && icon.getIconHeight() > 0) {
+                int iw = icon.getIconWidth(), ih = icon.getIconHeight();
+                // мягкая подложка под иконку
+                int cw = Math.max(iw, ih) + 32, ch = cw;
+                int rx = (w - cw) / 2, ry = (h - ch) / 2;
+                Theme.fillRound(g, rx, ry, cw, ch, cw / 2.0, Theme.alpha(Color.WHITE, 14));
+                g.drawImage(icon.getImage(), (w - iw) / 2, (h - ih) / 2, null);
+            } else {
+                g.setFont(Theme.font(Font.PLAIN, 12.5f));
+                g.setColor(Theme.TEXT_2);
+                String msg = "нет значка";
+                FontMetrics fm = g.getFontMetrics();
+                g.drawString(msg, (w - fm.stringWidth(msg)) / 2, h / 2 + fm.getAscent() / 2);
+            }
+            if (badge != null && !badge.isEmpty()) {
+                g.setFont(Theme.font(Font.BOLD, 10.5f));
+                FontMetrics fm = g.getFontMetrics();
+                int bw = fm.stringWidth(badge) + 18, bh = 20;
+                Theme.fillRound(g, 8, 8, bw, bh, 10, Theme.alpha(Theme.BG, 215));
+                Theme.drawRound(g, 8.5, 8.5, bw - 1, bh - 1, 9.5, Theme.alpha(badgeColor, 200), 1f);
+                g.setColor(badgeColor);
+                g.drawString(badge, 8 + 9, 8 + (bh + fm.getAscent() - fm.getDescent()) / 2);
+            }
+            int cx = w - 8 - 20, cy = 8;
+            if (selected) {
+                Theme.fillRound(g, cx, cy, 20, 20, 10, Theme.ACCENT);
+                g.setColor(Color.WHITE);
+                g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(cx + 4, cy + 10, cx + 8, cy + 14);
+                g.drawLine(cx + 8, cy + 14, cx + 15, cy + 6);
+            } else {
+                Theme.fillRound(g, cx, cy, 20, 20, 10, Theme.alpha(Theme.BG, 170));
+                Theme.drawRound(g, cx + 0.5, cy + 0.5, 19, 19, 9.5, Theme.alpha(Color.WHITE, 140), 1.3f);
+            }
+            g.dispose();
+        }
+    }
+
+    /** Маленькая кнопка-иконка карточки (подробнее / папка / удалить). */
+    private final class CardIconButton extends JComponent {
+        private final String icon;
+        private final boolean accent;
+        private final Runnable action;
+        private boolean hover;
+
+        CardIconButton(String icon, String tip, boolean accent, Runnable action) {
+            this.icon = icon;
+            this.accent = accent;
+            this.action = action;
+            setOpaque(false);
+            setPreferredSize(new Dimension(34, 34));
+            setToolTipText(tip);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (!SwingUtilities.isLeftMouseButton(e)) return;
+                    e.consume();
+                    CardIconButton.this.action.run();
+                }
+            });
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = Theme.prep(g);
+            int w = getWidth(), h = getHeight();
+            if (accent) {
+                Theme.fillRound(g2, 2, 2, w - 4, h - 4, (w - 4) / 2.0, hover ? Theme.lighten(Theme.DANGER, 0.12) : Theme.DANGER);
+                Icons.paint(g2, icon, (w - 18) / 2.0, (h - 18) / 2.0, 18, Color.WHITE);
+            } else {
+                if (hover) Theme.fillRound(g2, 2, 2, w - 4, h - 4, 9, Theme.SURFACE_3);
+                Icons.paint(g2, icon, (w - 19) / 2.0, (h - 19) / 2.0, 19, hover ? Theme.TEXT : Theme.TEXT_2);
+            }
+            g2.dispose();
         }
     }
 
@@ -409,7 +507,7 @@ public final class ProgramsPanel extends Page implements Screen {
     }
 
     private String avStatusText() {
-        return "🛡 " + Antivirus.stripText() + "  ·  VirusTotal: " + (VirusTotal.apiKey().isEmpty() ? "ключ не задан" : "ключ задан");
+        return Antivirus.stripText() + "  ·  VirusTotal: " + (VirusTotal.apiKey().isEmpty() ? "ключ не задан" : "ключ задан");
     }
 
     private void changeVtKey() {
@@ -419,7 +517,6 @@ public final class ProgramsPanel extends Page implements Screen {
         String key = Theme.prompt(this, "Ключ VirusTotal", msg, cur);
         if (key == null) return;
         VirusTotal.setApiKey(key.trim());
-        avStatus.setText(avStatusText());
         out.append(key.trim().isEmpty() ? "Ключ VirusTotal удалён.\n" : "Ключ VirusTotal сохранён (data\\settings.properties).\n");
     }
 
@@ -586,39 +683,58 @@ public final class ProgramsPanel extends Page implements Screen {
         if (busy) return;
         final WinSoftware.Program prog = findSelected();
         if (prog == null) return;
-        final List<String> cmd = WinSoftware.uninstallCommand(prog);
+        final List<String> plainCmd = WinSoftware.uninstallCommand(prog);
+        // Для MSI — msiexec /x {GUID} /qn /norestart, чтобы не появлялось окно подтверждения Windows Installer;
+        // для Inno/NSIS — тихие ключи; для остальных — прежняя команда деинсталлятора.
+        final List<String> silentCmd = plainCmd == null ? null : WinSoftware.silentUninstallCommand(prog);
+        final List<String> cmd = plainCmd == null ? null : (silentCmd != null && !silentCmd.isEmpty() ? silentCmd : plainCmd);
         String extra = cmd == null
-                ? "<br><br>У программы не найден деинсталлятор — можно только найти и удалить её папки, ярлыки и ключи реестра."
-                : "<br><br>Будет запущен штатный деинсталлятор программы (может открыться его окно). После удаления программа поищет остатки — папки, ярлыки, ключи реестра — и покажет их списком; вы решите, что чистить.";
+                ? "<br><br>У программы не найден деинсталлятор — PC Care соберёт её папки, ярлыки и ключи реестра и покажет список: вы сами решите, что удалить, а что оставить."
+                : "<br><br>PC Care запустит штатный деинсталлятор программы напрямую (не через песочницу), дождётся завершения, затем соберёт оставшиеся следы — папки, ярлыки, ключи реестра — и покажет списком: вы сами решите, что удалить, а что оставить. Ключи перед удалением сохраняются в data\\backups.";
         String msg = "Удалить программу <b>«" + esc(prog.name) + "»</b>?" + extra
                 + "<br><br>Сохраните данные программы, если они вам нужны: удаление необратимо.";
-        if (!Theme.confirm(this, "Удаление программы", msg, cmd == null ? "Искать следы" : "Удалить", true)) return;
+        if (!Theme.confirm(this, "Удаление программы", msg, cmd == null ? "Удалить следы" : "Удалить", true)) return;
 
         final ProgressDialog pd = ProgressDialog.open(this, "Удаление программы", "Удаление программы «" + prog.name + "»");
-        setBusy(true);
+        setBusy(true, "удаление программы «" + prog.name + "»");
         status.setText(cmd == null ? "Поиск следов программы…" : "Удаление программы «" + prog.name + "»…");
         out.setText(cmd == null ? "Деинсталлятор не найден — ищем следы программы «" + prog.name + "»…\n"
-                : "Запущен деинсталлятор программы «" + prog.name + "».\nЕсли откроется окно деинсталлятора — завершите удаление в нём.\nОжидание завершения…\n");
+                : "Запущен штатный деинсталлятор программы «" + prog.name + "» (напрямую, без песочницы).\n"
+                + "PC Care дождётся завершения, найдёт оставшиеся следы и покажет список для вашего решения.\n");
         final String progName = prog.name;
+        RemovalBadge.show("Удаление программы «" + progName + "»", "Запуск штатного деинсталлятора…");
+        InstallWatcher.beginUninstall();
         Theme.async(() -> {
             try {
                 StringBuilder log = new StringBuilder();
+                // Шаг 1 в стиле Revo Uninstaller: анализ следов программы до запуска штатного деинсталлятора.
+                pd.indeterminate("Анализ перед удалением…", "Поиск возможных следов программы до запуска деинсталлятора…");
+                RemovalBadge.update("Анализ перед удалением…");
+                List<WinSoftware.Trace> before = WinSoftware.findTraces(prog);
+                int beforeStrong = 0;
+                for (WinSoftware.Trace t : before) if (t.strong) beforeStrong++;
+                log.append("Анализ перед удалением: следов ").append(before.size())
+                        .append(" (явных ").append(beforeStrong).append(").\n");
+                pd.info("Анализ перед удалением: следов " + before.size() + " (явных " + beforeStrong + ").");
                 boolean removed = true;
                 if (cmd != null) {
                     String cmdLine = String.join(" ", cmd);
-                    pd.indeterminate("Запуск деинсталлятора…", "Если откроется окно деинсталлятора — завершите удаление в нём.");
+                    pd.indeterminate("Запуск деинсталлятора…", "Штатный деинсталлятор запущен напрямую, не через песочницу (в тихом режиме, если он поддерживается). Если откроется его окно — завершите удаление в нём.");
+                    RemovalBadge.update("Запуск штатного деинсталлятора…");
                     pd.info("Запуск деинсталлятора: " + cmdLine);
-                    Utils.run(cmd, 1800, Utils.OEM);
+                    Utils.Proc r = Utils.run(cmd, 1800, Utils.OEM);
+                    if (r.code() != 0) log.append("Деинсталлятор завершился (код ").append(r.code()).append(").\n");
                     pd.indeterminate("Ожидание завершения удаления…", "Деинсталлятор отработал — проверяю запись программы в реестре…");
+                    RemovalBadge.update("Ожидание завершения удаления…");
                     boolean gone = false;
-                    long deadline = System.currentTimeMillis() + 240_000L;
+                    long deadline = System.currentTimeMillis() + 30_000L;
                     long started = System.currentTimeMillis();
                     int lastSec = -1;
                     while (System.currentTimeMillis() < deadline) {
                         if (!WinSoftware.regKeyExists(prog.regPath)) { gone = true; break; }
                         int sec = (int) ((System.currentTimeMillis() - started) / 1000);
-                        if (sec != lastSec) { lastSec = sec; pd.detail("Ожидание завершения удаления… " + sec + " с"); }
-                        try { Thread.sleep(2500); } catch (InterruptedException e) { break; }
+                        if (sec != lastSec) { lastSec = sec; pd.detail("Ожидание завершения удаления… " + sec + " с"); RemovalBadge.update("Ожидание завершения удаления… " + sec + " с"); }
+                        try { Thread.sleep(500); } catch (InterruptedException e) { break; }
                     }
                     removed = gone;
                     log.append(gone ? "Деинсталлятор завершил удаление.\n"
@@ -637,45 +753,110 @@ public final class ProgramsPanel extends Page implements Screen {
                     pd.indeterminate("Поиск следов программы…", "Деинсталлятор не найден — ищу папки, ярлыки и ключи реестра.");
                     pd.info("Деинсталлятор не найден — ищу следы программы.");
                 }
+
+                // Сначала собираем следы и показываем список — пользователь сам решает, что удалить, а что оставить.
+                pd.indeterminate("Поиск следов программы…", "Поиск оставшихся папок, ярлыков и ключей реестра…");
+                RemovalBadge.update("Поиск оставшихся следов программы…");
+                pd.info("Поиск оставшихся папок, ярлыков и ключей реестра…");
+                final List<WinSoftware.Trace> traces = WinSoftware.findTraces(prog);
+                int strongCnt = 0;
+                for (WinSoftware.Trace t : traces) if (t.strong) strongCnt++;
+                final int strongFound = strongCnt;
+                final int weak = traces.size() - strongFound;
+                log.append("Найдено следов после удаления: ").append(traces.size())
+                        .append(" (явных ").append(strongFound).append(", совпадений по названию ").append(weak).append(").\n");
+                if (!traces.isEmpty()) {
+                    Path reportSession = Utils.newBackupSession("следы " + progName);
+                    try {
+                        StringBuilder rep = new StringBuilder();
+                        rep.append("Программа: ").append(progName).append("\n");
+                        rep.append("Анализ до удаления: ").append(before.size()).append(" (явных ").append(beforeStrong).append(")\n");
+                        for (WinSoftware.Trace t : before) {
+                            rep.append(t.strong ? "  strong " : "  weak   ").append(t.kind).append(" | ").append(t.path).append("\n");
+                        }
+                        rep.append("\nОсталось после удаления: ").append(traces.size())
+                                .append(" (явных ").append(strongFound).append(", слабых ").append(weak).append(")\n");
+                        for (WinSoftware.Trace t : traces) {
+                            rep.append(t.strong ? "  strong " : "  weak   ").append(t.kind).append(" | ").append(t.path).append("\n");
+                        }
+                        Path repFile = reportSession.resolve("scan-report.txt");
+                        java.nio.file.Files.writeString(repFile, rep.toString(), java.nio.charset.StandardCharsets.UTF_8);
+                        log.append("Отчёт о сканировании: ").append(repFile).append("\n");
+                    } catch (Exception ignored) {}
+                }
+
                 if (!removed) {
                     final String lg = log.toString();
                     List<WinSoftware.Program> fresh = WinSoftware.listPrograms();
                     preloadIcons(fresh);
                     SwingUtilities.invokeLater(() -> {
                         pd.finish();
+                        RemovalBadge.close();
                         out.setText(lg + "Очистка следов не выполнялась.");
                         status.setText("Программа не удалена (или удаление не завершено)");
                         applyPrograms(fresh);
                         setBusy(false);
+                        Toasts.warn("Удаление не подтверждено", "«" + progName + "» — запись о программе ещё в реестре.");
                     });
                     return;
                 }
-                pd.indeterminate("Поиск следов программы…", "Поиск оставшихся папок, ярлыков и ключей реестра…");
-                pd.info("Поиск оставшихся папок, ярлыков и ключей реестра…");
-                final List<WinSoftware.Trace> traces = WinSoftware.findTraces(prog);
                 final String lg = log.toString();
+                final int foundCount = traces.size();
+                final List<WinSoftware.Program> fresh = WinSoftware.listPrograms();
+                preloadIcons(fresh);
                 SwingUtilities.invokeLater(() -> {
                     pd.finish();
+                    RemovalBadge.close();
                     setBusy(false);
-                    out.setText(lg + (traces.isEmpty() ? "Следов программы не найдено — чисто."
-                            : "Найдено возможных следов: " + traces.size() + ". Отметьте нужное в открывшемся окне."));
-                    status.setText("Удаление завершено · найдено следов: " + traces.size());
+                    out.setText(lg);
+                    out.setCaretPosition(out.getDocument().getLength());
+                    applyPrograms(fresh);
+                    if (foundCount == 0) {
+                        status.setText("Программа удалена · следов не найдено");
+                        Toasts.info("Программа удалена", "«" + progName + "» — следов не найдено.");
+                        return;
+                    }
+                    status.setText("Программа удалена · найдено следов: " + foundCount + " — выберите, что удалить");
+                    Toasts.info("Программа удалена", "«" + progName + "» — найдено следов: " + foundCount + ". Отметьте, что удалить, а что оставить.");
                     showTracesDialog(prog, traces);
-                    reload();
                 });
             } catch (Throwable t) {
                 final String err = String.valueOf(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
                 SwingUtilities.invokeLater(() -> {
                     pd.finish();
+                    RemovalBadge.close();
                     out.append("\n[ОШИБКА] Удаление: " + err + "\n");
                     out.setCaretPosition(out.getDocument().getLength());
                     status.setText("Ошибка удаления: " + err);
                     setBusy(false);
+                    Toasts.error("Ошибка удаления", "«" + progName + "»: " + err);
                 });
             } finally {
+                InstallWatcher.endUninstall();
+                RemovalBadge.close();
                 pd.finish();
             }
         }, () -> setBusy(false));
+    }
+
+    /** Размер следа на диске: папка — суммарно все файлы рекурсивно, файл — его размер, реестр — -1 (не учитывается). */
+    private static long traceBytes(WinSoftware.Trace t) {
+        if (t == null || t.path == null) return -1L;
+        if (!"folder".equals(t.kind) && !"file".equals(t.kind)) return -1L;
+        try {
+            Path p = Path.of(t.path);
+            if (!Files.exists(p)) return 0L;
+            if (Files.isDirectory(p)) {
+                try (java.util.stream.Stream<Path> st = Files.walk(p)) {
+                    return st.filter(Files::isRegularFile).mapToLong(f -> {
+                        try { return Files.size(f); } catch (Exception e) { return 0L; }
+                    }).sum();
+                }
+            }
+            return Files.size(p);
+        } catch (Exception e) {
+            return 0L;
+        }
     }
 
     private void showTracesDialog(WinSoftware.Program prog, List<WinSoftware.Trace> traces) {
@@ -686,49 +867,111 @@ public final class ProgramsPanel extends Page implements Screen {
         Window owner = SwingUtilities.getWindowAncestor(this);
         final JDialog dlg = owner instanceof Frame f ? new JDialog(f, "Следы программы «" + prog.name + "»", true)
                 : new JDialog((Frame) null, "Следы программы «" + prog.name + "»", true);
-        JPanel root = new JPanel(new BorderLayout(0, 14));
+        JPanel root = new JPanel(new BorderLayout(0, 12));
         root.setBackground(Theme.BG);
         root.setBorder(new EmptyBorder(18, 22, 16, 22));
 
-        JLabel head = Theme.htmlLabel("<b>Программа удалена.</b> Ниже — что от неё осталось. Отметьте то, что нужно удалить. "
-                + "Папки и файлы удаляются безвозвратно; ключи реестра перед удалением экспортируются в data\\backups.", 700, 13f, Theme.TEXT);
-        root.add(head, BorderLayout.NORTH);
+        // Карточка программы: визуал (иконка), название, издатель · версия · размер, полное описание и путь.
+        String iconSrc = WinSoftware.iconSource(prog);
+        if (iconSrc == null || iconSrc.isBlank()) {
+            String di = AppIcons.cleanPath(prog.displayIcon);
+            if (!di.isEmpty()) iconSrc = di;
+        }
+        Theme.RoundedPanel progCard = new Theme.RoundedPanel(16, Theme.CARD, Theme.BORDER);
+        progCard.setLayout(new BorderLayout(16, 0));
+        progCard.setBorder(new EmptyBorder(14, 16, 14, 16));
+        JPanel iconWrap = new JPanel(new GridBagLayout());
+        iconWrap.setOpaque(false);
+        iconWrap.setPreferredSize(new Dimension(72, 72));
+        iconWrap.add(new JLabel(AppIcons.get(iconSrc == null ? "" : iconSrc, 64, prog.name)));
+        progCard.add(iconWrap, BorderLayout.WEST);
+
+        StringBuilder pb = new StringBuilder();
+        pb.append("<b style='color:#ECEFF8;font-size:16px'>").append(esc(prog.name)).append("</b>");
+        List<String> pmeta = new ArrayList<>();
+        if (prog.publisher != null && !prog.publisher.isBlank()) pmeta.add(esc(prog.publisher));
+        if (prog.version != null && !prog.version.isBlank()) pmeta.add("v" + esc(prog.version));
+        if (prog.sizeKb > 0) pmeta.add(Utils.bytes(prog.sizeKb * 1024));
+        if (!pmeta.isEmpty()) pb.append("<br><span style='color:#92A4BF'>").append(String.join(" · ", pmeta)).append("</span>");
+        pb.append("<br><span style='color:#9FB3CE'><b>Для чего:</b> ").append(esc(WinSoftware.purposeOf(prog))).append("</span>");
+        if (prog.installLocation != null && !prog.installLocation.isBlank()) {
+            pb.append("<br><span style='font-family:Consolas;font-size:11.5px;color:#6F83A0'>")
+                    .append(esc(prog.installLocation)).append("</span>");
+        }
+        progCard.add(Theme.htmlLabel(pb.toString(), 620, 12.5f, Theme.TEXT), BorderLayout.CENTER);
+
+        int strongCnt = 0;
+        for (WinSoftware.Trace t : traces) if (t.strong) strongCnt++;
+        JLabel head = Theme.htmlLabel("<b>Найденные следы и файлы программы.</b> Отметьте то, что нужно удалить: следы, "
+                + "установочный файл и резервные копии. Папки и файлы удаляются безвозвратно; ключи и значения реестра "
+                + "перед удалением экспортируются в data\\backups. Всего: " + traces.size()
+                + " (явных " + strongCnt + ").", 720, 12.5f, Theme.MUTED);
+        JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        top.setOpaque(false);
+        progCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+        top.add(progCard);
+        top.add(Box.createVerticalStrut(12));
+        head.setAlignmentX(Component.LEFT_ALIGNMENT);
+        top.add(head);
+        root.add(top, BorderLayout.NORTH);
+
+        Map<WinSoftware.Trace, Long> sizes = new LinkedHashMap<>();
+        long allBytes = 0;
+        for (WinSoftware.Trace t : traces) {
+            long sz = traceBytes(t);
+            sizes.put(t, sz);
+            if (sz > 0) allBytes += sz;
+        }
 
         Theme.RoundedPanel card = Theme.listCard();
         Map<WinSoftware.Trace, JCheckBox> cbs = new LinkedHashMap<>();
+        final boolean[] cleaned = {false};
         final Theme.PillButton go = new Theme.PillButton("Удалить отмеченное", Theme.DANGER_DARK, Color.WHITE);
         final Theme.PillButton cancel = new Theme.PillButton("Не чистить", new Color(0x2A3A57), Theme.TEXT);
+        final JLabel totals = Theme.plain("", 13f, Theme.TEXT);
+        Runnable refreshTotals = () -> {
+            int n = 0;
+            long bytes = 0;
+            for (Map.Entry<WinSoftware.Trace, JCheckBox> en : cbs.entrySet()) {
+                if (!en.getValue().isSelected()) continue;
+                n++;
+                long sz = sizes.getOrDefault(en.getKey(), -1L);
+                if (sz > 0) bytes += sz;
+            }
+            go.setEnabled(n > 0);
+            go.setText(n > 0 ? "Удалить отмеченное (" + n + ")" : "Удалить отмеченное");
+            totals.setText(n == 0 ? "Ничего не отмечено"
+                    : "Отмечено: " + n + " · освободится: " + Utils.bytes(bytes));
+        };
         for (WinSoftware.Trace t : traces) {
-            JPanel row = new JPanel(new BorderLayout(12, 0));
-            row.setOpaque(false);
-            row.setBorder(new EmptyBorder(9, 0, 9, 0));
+            Theme.RowPanel row = Theme.rowPanel(12);
+            row.setBorder(new EmptyBorder(10, 4, 10, 4));
             JCheckBox cb = Theme.check("", t.strong);
             cbs.put(t, cb);
-            cb.addItemListener(e -> {
-                int n = 0;
-                for (JCheckBox c : cbs.values()) if (c.isSelected()) n++;
-                go.setEnabled(n > 0);
-                go.setText(n > 0 ? "Удалить отмеченное (" + n + ")" : "Удалить отмеченное");
-            });
+            cb.addItemListener(e -> refreshTotals.run());
             row.add(cb, BorderLayout.WEST);
-            String kind = t.kind.equals("folder") ? "Папка" : t.kind.equals("file") ? "Файл" : "Реестр";
-            String sub = "<b style='color:#E8EEF8'>" + kind + "</b> <span style='color:" + (t.strong ? "#34D399" : "#F5C04A") + "'>"
+            String kind = "folder".equals(t.kind) ? "Папка" : "file".equals(t.kind) ? "Файл"
+                    : "regvalue".equals(t.kind) ? "Значение реестра" : "Реестр";
+            String kindColor = "folder".equals(t.kind) ? "#F5C04A" : "file".equals(t.kind) ? "#38BDF8" : "#C084FC";
+            long sz = sizes.getOrDefault(t, -1L);
+            String sizeText = sz >= 0 ? Utils.bytes(sz) : "не учитывается (реестр)";
+            String sub = "<span style='color:#8FB8FF'>Размер: <b>" + esc(sizeText) + "</b></span><br>"
+                    + "<b style='color:" + kindColor + "'>" + kind + "</b> <span style='color:" + (t.strong ? "#34D399" : "#F5C04A") + "'>"
                     + (t.strong ? "· явный след" : "· проверьте") + "</span><br>"
-                    + "<span style='font-family:Consolas;font-size:11.5px;color:#CBD5E1'>" + esc(t.path) + "</span><br>"
+                    + "<span style='font-family:Consolas;font-size:11.5px;color:#B8C0D6'>" + esc(t.path) + "</span><br>"
                     + "<span style='color:#92A4BF'>" + esc(t.note) + "</span>";
-            row.add(Theme.htmlLabel(sub, 640, 12.5f, Theme.MUTED), BorderLayout.CENTER);
+            row.add(Theme.htmlLabel(sub, 620, 12.5f, Theme.MUTED), BorderLayout.CENTER);
+            Theme.bindRow(row, cb);
             Theme.addRow(card, row);
         }
-        int init = 0;
-        for (WinSoftware.Trace t : traces) if (t.strong) init++;
-        go.setEnabled(init > 0);
-        go.setText(init > 0 ? "Удалить отмеченное (" + init + ")" : "Удалить отмеченное");
+        refreshTotals.run();
 
         JScrollPane sp = new JScrollPane(card);
         sp.setBorder(null);
         sp.getViewport().setBackground(Theme.BG);
         sp.getVerticalScrollBar().setUnitIncrement(16);
-        sp.setPreferredSize(new Dimension(760, Math.min(440, Math.max(170, traces.size() * 74 + 24))));
+        sp.setPreferredSize(new Dimension(800, Math.min(440, Math.max(210, traces.size() * 104 + 24))));
         root.add(sp, BorderLayout.CENTER);
 
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
@@ -740,12 +983,17 @@ public final class ProgramsPanel extends Page implements Screen {
                 if (en.getValue().isSelected()) chosen.add(en.getKey());
             }
             if (chosen.isEmpty()) return;
+            cleaned[0] = true;
             dlg.dispose();
             cleanTraces(prog, chosen);
         });
         btns.add(cancel);
         btns.add(go);
-        root.add(btns, BorderLayout.SOUTH);
+        JPanel south = new JPanel(new BorderLayout(14, 0));
+        south.setOpaque(false);
+        south.add(totals, BorderLayout.WEST);
+        south.add(btns, BorderLayout.EAST);
+        root.add(south, BorderLayout.SOUTH);
 
         dlg.setContentPane(root);
         dlg.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
@@ -754,6 +1002,10 @@ public final class ProgramsPanel extends Page implements Screen {
         dlg.pack();
         dlg.setLocationRelativeTo(this);
         dlg.setVisible(true);
+        if (!cleaned[0]) {
+            out.append("Следы оставлены без изменений (пользователь отказался от очистки).\n");
+            status.setText("Следы оставлены · установлено программ: " + all.size());
+        }
     }
 
     private void cleanTraces(WinSoftware.Program prog, List<WinSoftware.Trace> chosen) {
@@ -790,6 +1042,55 @@ public final class ProgramsPanel extends Page implements Screen {
                 });
             } finally {
                 pd.finish();
+            }
+        }, () -> setBusy(false));
+    }
+
+    /** «Принудительное удаление» в стиле Revo Forced Uninstall: следы программы, которой нет в списке. */
+    private void forcedUninstall() {
+        if (busy) return;
+        String nm = Theme.prompt(this, "Принудительное удаление",
+                "Название программы (если не знаете точно — оставьте пустым и укажите папку на следующем шаге):", "");
+        if (nm == null) return;
+        String folder = Theme.prompt(this, "Принудительное удаление",
+                "Папка программы (необязательно; например, C:\\Program Files\\OldApp):", "");
+        if (folder == null) return;
+        nm = nm.trim();
+        folder = folder.trim();
+        if (nm.isEmpty() && folder.isEmpty()) return;
+        if (nm.isEmpty()) {
+            try { nm = Path.of(folder).getFileName().toString(); } catch (Exception ignored) {}
+        }
+        runForcedTraceSearch(nm, folder);
+    }
+
+    private void runForcedTraceSearch(String name, String folder) {
+        if (busy) return;
+        final WinSoftware.Program fake = new WinSoftware.Program(name, "", "", folder,
+                "", "", 0L, "", "", "", "", "", "");
+        final ProgressDialog pd = ProgressDialog.open(this, "Поиск следов", "Поиск следов: «" + name + "»");
+        setBusy(true, "поиск следов «" + name + "»");
+        Theme.async(() -> {
+            try {
+                pd.stage("Сканирование папок и реестра…");
+                pd.info("Поиск следов «" + name + "»…");
+                final List<WinSoftware.Trace> traces = WinSoftware.findTraces(fake);
+                SwingUtilities.invokeLater(() -> {
+                    pd.finish();
+                    setBusy(false);
+                    if (traces.isEmpty()) {
+                        Theme.info(this, "Принудительное удаление", "Следов программы «" + esc(name) + "» не найдено.");
+                    } else {
+                        showTracesDialog(fake, traces);
+                    }
+                });
+            } catch (Throwable t) {
+                final String err = String.valueOf(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+                SwingUtilities.invokeLater(() -> {
+                    pd.finish();
+                    setBusy(false);
+                    Theme.info(this, "Принудительное удаление", "Ошибка поиска следов: " + esc(err));
+                });
             }
         }, () -> setBusy(false));
     }
@@ -879,10 +1180,12 @@ public final class ProgramsPanel extends Page implements Screen {
                 + "Если деинсталлятор не поддерживает тихий режим, может открыться его окно — завершите удаление в нём. Действие необратимо.";
         if (!Theme.confirm(this, "Пакетное удаление", msg, "Удалить все", true)) return;
         final ProgressDialog pd = ProgressDialog.open(this, "Пакетное удаление", "Пакетное удаление: " + chosen.size() + " программ");
-        setBusy(true);
+        setBusy(true, "пакетное удаление программ");
+        RemovalBadge.show("Пакетное удаление программ", "Удаление 1 из " + chosen.size() + ": " + chosen.get(0).name);
         status.setText("Пакетное удаление: 0 из " + chosen.size() + "…");
         out.setText("Пакетное удаление без участия: " + chosen.size() + " программ\n\n");
         Theme.async(() -> {
+            InstallWatcher.beginUninstall();
             try {
                 Path session = Utils.newBackupSession("пакетное удаление");
                 int done = 0, failed = 0;
@@ -892,6 +1195,7 @@ public final class ProgramsPanel extends Page implements Screen {
                     final int idx = i;
                     SwingUtilities.invokeLater(() -> {
                         pd.stage("Удаление " + (idx + 1) + " из " + n + ": " + p.name);
+                        RemovalBadge.update("Удаление " + (idx + 1) + " из " + n + ": " + p.name);
                         status.setText("Пакетное удаление: " + (idx + 1) + " из " + n + " — " + p.name + "…");
                     });
                     pd.subStep(i, n, 0, 1, "Подготовка: " + p.name);
@@ -930,7 +1234,9 @@ public final class ProgramsPanel extends Page implements Screen {
                     setBusy(false);
                 });
             } finally {
+                InstallWatcher.endUninstall();
                 pd.finish();
+                RemovalBadge.close();
             }
         }, () -> setBusy(false));
     }
@@ -1111,8 +1417,10 @@ public final class ProgramsPanel extends Page implements Screen {
         if (rec == null) return;
         final ProgressDialog pd = ProgressDialog.open(this, "Удаление после снимка ПК", "Удаление изменений после снимка ПК");
         status.setText("Удаление изменений после снимка ПК…");
+        RemovalBadge.show("Удаление изменений после снимка ПК", "Поиск новых программ по снимку…");
         out.append("\nУдаление всего, что появилось после снимка ПК…\n");
         Theme.async(() -> {
+            InstallWatcher.beginUninstall();
             try {
                 Path session = Utils.newBackupSession("удаление после снимка");
                 StringBuilder log = new StringBuilder();
@@ -1187,7 +1495,9 @@ public final class ProgramsPanel extends Page implements Screen {
                     setBusy(false);
                 });
             } finally {
+                InstallWatcher.endUninstall();
                 pd.finish();
+                RemovalBadge.close();
             }
         }, null);
     }
@@ -1406,10 +1716,12 @@ public final class ProgramsPanel extends Page implements Screen {
         if (!Theme.confirm(this, "Полное удаление по записи", msg, "Удалить полностью", true)) return;
         final List<WinSoftware.Program> progs = programsForRecordLocal(rec);
         final ProgressDialog pd = ProgressDialog.open(this, "Полное удаление программы", "Полное удаление: «" + rec.programName + "»");
-        setBusy(true);
+        setBusy(true, "удаление программы «" + rec.programName + "»");
+        RemovalBadge.show("Удаление программы «" + rec.programName + "»", "Запуск штатного деинсталлятора…");
         status.setText("Полное удаление по записи: " + rec.programName + "…");
         out.setText("Полное удаление по записи об установке: " + rec.programName + "\n\n");
         Theme.async(() -> {
+            InstallWatcher.beginUninstall();
             try {
                 Path session = Utils.newBackupSession("удаление по записи");
                 StringBuilder log = new StringBuilder();
@@ -1467,7 +1779,9 @@ public final class ProgramsPanel extends Page implements Screen {
                     setBusy(false);
                 });
             } finally {
+                InstallWatcher.endUninstall();
                 pd.finish();
+                RemovalBadge.close();
             }
         }, null);
     }
@@ -1477,7 +1791,6 @@ public final class ProgramsPanel extends Page implements Screen {
     private void toggleAutoWatch() {
         boolean on = !InstallWatcher.autoEnabled();
         InstallWatcher.setAutoEnabled(on);
-        autoWatchBtn.setText("Автоперехват: " + (on ? "вкл" : "выкл"));
         out.append(on ? "Автоперехват установки включён: пока PC Care открыта, запуск новых установщиков отслеживается, изменения анализируются и запись сохраняется в data\\installs.\n"
                 : "Автоперехват установки выключен.\n");
         out.setCaretPosition(out.getDocument().getLength());
@@ -1621,11 +1934,13 @@ public final class ProgramsPanel extends Page implements Screen {
     private void rollbackRecord(InstallTracker.Record rec) {
         if (busy) return;
         final ProgressDialog pd = ProgressDialog.open(this, "Откат изменений установки", "Откат изменений: «" + rec.programName + "»");
-        setBusy(true);
+        setBusy(true, "откат изменений «" + rec.programName + "»");
         InstallWatcher.setManualTracking(true);
+        RemovalBadge.show("Удаление программы «" + rec.programName + "»", "Откат изменений установки…");
         status.setText("Откат изменений установки: " + rec.programName + "…");
         out.append("\nОткат изменений (песочница): " + rec.programName + "\n");
         Theme.async(() -> {
+            InstallWatcher.beginUninstall();
             try {
                 Path session = Utils.newBackupSession("откат установки");
                 StringBuilder log = new StringBuilder();
@@ -1690,7 +2005,9 @@ public final class ProgramsPanel extends Page implements Screen {
                     setBusy(false);
                 });
             } finally {
+                InstallWatcher.endUninstall();
                 pd.finish();
+                RemovalBadge.close();
             }
         }, null);
     }

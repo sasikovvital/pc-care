@@ -19,14 +19,23 @@ import java.util.Set;
 
 /** Раздел «Локальный хост»: пользователи, слушатели и соединения localhost, история, карантин, запрет входа. */
 @SuppressWarnings("serial")
-public final class LocalHostPanel extends Page implements Screen {
-    private final JTextField filterField = new JTextField();
-    private final Theme.RoundedPanel connCard = Theme.listCard();
-    private final Theme.RoundedPanel histCard = Theme.listCard();
-    private final Theme.RoundedPanel quarCard = Theme.listCard();
+public final class LocalHostPanel extends Page implements Screen, Searchable {
+    private String searchQuery = "";
+
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        renderConns();
+    }
+    private final JPanel connCards = Cards.grid();
+    private final JPanel histCards = Cards.grid();
+    private final JPanel quarCards = Cards.grid();
+    private final Map<String, Theme.RoundedPanel> connCardByKey = new LinkedHashMap<>();
+    private final Map<String, Cards.Tile> connTileByKey = new LinkedHashMap<>();
     private final JLabel usersLabel = Theme.htmlLabel("", 760, 12.5f, Theme.MUTED);
     private final JLabel blockedLabel = Theme.htmlLabel("", 760, 12.5f, Theme.MUTED);
     private final JLabel status = Theme.plain("", 12.5f, Theme.MUTED);
+    private final JCheckBox showSystemBox = Theme.check("Показывать системные", true);
     private final Map<String, JCheckBox> checks = new LinkedHashMap<>();
     private final Set<String> selected = new LinkedHashSet<>();
     private final List<LocalHost.Conn> conns = new ArrayList<>();
@@ -50,9 +59,8 @@ public final class LocalHostPanel extends Page implements Screen {
 
     public LocalHostPanel() {
         addL(Theme.screenHeader("🖥", "Локальный хост",
-                "Ваш компьютер как локальный хост (localhost): кто в системе, какие программы слушают порты и держат соединения на localhost, история localhost, карантин файлов и запрет входа."));
-        gap(16);
-        addL(Theme.tip("«Локальный хост» — это ваш компьютер: программы (серверы разработки, мессенджеры, игры) могут открывать порты и принимать подключения. Отметьте флажком лишнего слушателя и остановите его, отправьте его файл в карантин или запретите вход. Жёсткие правила: брандмауэр Windows не фильтрует петлевые соединения 127.0.0.1, поэтому правила закрывают порт для сети, а для полного запрета localhost программу нужно остановить (кнопка «Остановить выбранные»). Карантин и журналы хранятся только в data. Запреты брандмауэра и удаление системных папок требуют прав администратора."));
+                "Ваш компьютер как локальный хост (localhost): кто в системе, какие программы слушают порты и держат соединения на localhost, история localhost, карантин файлов и запрет входа.",
+                "«Локальный хост» — это ваш компьютер: программы (серверы разработки, мессенджеры, игры) могут открывать порты и принимать подключения. Отметьте флажком лишнего слушателя и остановите его, отправьте его файл в карантин или запретите вход. Жёсткие правила: брандмауэр Windows не фильтрует петлевые соединения 127.0.0.1, поэтому правила закрывают порт для сети, а для полного запрета localhost программу нужно остановить (кнопка «Остановить выбранные»). Карантин и журналы хранятся только в data. Запреты брандмауэра и удаление системных папок требуют прав администратора."));
         gap(16);
 
         addL(Theme.h2("Кто на локальном хосте"));
@@ -63,25 +71,12 @@ public final class LocalHostPanel extends Page implements Screen {
 
         addL(Theme.h2("Слушатели и соединения localhost"));
         gap(8);
-        filterField.setBackground(Theme.INPUT);
-        filterField.setForeground(Theme.TEXT);
-        filterField.setCaretColor(Theme.TEXT);
-        filterField.setFont(Theme.font(Font.PLAIN, 13.5f));
-        filterField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER, 1, true),
-                new EmptyBorder(8, 12, 8, 12)));
-        filterField.setPreferredSize(new Dimension(300, 36));
-        filterField.setToolTipText("Фильтр по программе, порту или адресу");
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { renderConns(); }
-            @Override public void removeUpdate(DocumentEvent e) { renderConns(); }
-            @Override public void changedUpdate(DocumentEvent e) { renderConns(); }
-        });
         JPanel frow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         frow.setOpaque(false);
-        frow.add(Theme.plain("Поиск:", 13f, Theme.MUTED));
-        frow.add(filterField);
         frow.add(status);
+        showSystemBox.setToolTipText("Отметьте, чтобы показывать системные процессы localhost; снимите — скрыть их");
+        showSystemBox.addItemListener(e -> renderConns());
+        frow.add(showSystemBox);
         addL(frow);
         gap(8);
 
@@ -103,7 +98,7 @@ public final class LocalHostPanel extends Page implements Screen {
         addL(blockedLabel);
         gap(10);
 
-        addL(connCard);
+        addL(connCards);
         gap(14);
 
         JPanel histHead = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
@@ -112,12 +107,12 @@ public final class LocalHostPanel extends Page implements Screen {
         histHead.add(clearHistBtn);
         addL(histHead);
         gap(8);
-        addL(histCard);
+        addL(histCards);
         gap(14);
 
         addL(Theme.h2("Карантин файлов"));
         gap(8);
-        addL(quarCard);
+        addL(quarCards);
         gap(14);
 
         JPanel jHead = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
@@ -250,69 +245,74 @@ public final class LocalHostPanel extends Page implements Screen {
         return n;
     }
 
+    private void showConnDetails(LocalHost.Conn c) {
+        String nm = c.procName.isEmpty() ? "неизвестный процесс" : c.procName;
+        StringBuilder b = new StringBuilder();
+        b.append("<b style='font-size:14px'>").append(esc(nm)).append("</b> (PID ").append(c.pid).append(")<br><br>");
+        b.append("<b>Состояние:</b> ").append(esc(c.stateText())).append("<br>");
+        b.append("<b>Протокол:</b> ").append(esc(c.proto)).append(" ").append(esc(c.localText()));
+        if (!c.listening()) b.append(" → ").append(esc(c.remoteAddr)).append(":").append(c.remotePort);
+        b.append("<br>");
+        if (!c.company.isEmpty()) b.append("<b>Издатель:</b> ").append(esc(c.company)).append("<br>");
+        if (!c.path.isEmpty()) b.append("<b>Путь к файлу:</b><br><span style='font-family:Consolas;font-size:11.5px'>").append(esc(c.path)).append("</span><br>");
+        if (!c.cmdline.isEmpty()) b.append("<b>Командная строка:</b><br><span style='font-family:Consolas;font-size:11px'>").append(esc(c.cmdline)).append("</span>");
+        if (LocalHost.protectedConn(c)) b.append("<br><br><span style='color:#F5C04A'>Системный процесс — остановить и удалить из этого раздела нельзя.</span>");
+        Theme.info(this, "О соединении", b.toString());
+    }
+
     private void renderConns() {
-        connCard.removeAll();
+        connCards.removeAll();
         checks.clear();
-        String q = filterField.getText() == null ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        connCardByKey.clear();
+        connTileByKey.clear();
+        String q = searchQuery;
         int shown = 0;
         for (LocalHost.Conn c : conns) {
+            boolean prot = LocalHost.protectedConn(c);
+            if (!showSystemBox.isSelected() && prot) continue;
             String hay = (c.procName + " " + c.path + " " + c.localAddr + ":" + c.localPort + " " + c.localText() + " " + c.cmdline).toLowerCase(Locale.ROOT);
             if (!q.isEmpty() && !hay.contains(q)) continue;
             shown++;
             String key = c.key();
-            boolean prot = LocalHost.protectedConn(c);
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(9, 0, 9, 0));
-            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-            left.setOpaque(false);
-            JCheckBox rowCb = null;
-            if (prot) {
-                JLabel lock = new JLabel(new Theme.EmojiIcon("🔒", 13));
-                lock.setForeground(Theme.MUTED);
-                left.add(lock);
-            } else {
-                JCheckBox cb = Theme.check("", selected.contains(key));
+            boolean sel = selected.contains(key);
+            String nm = c.procName.isEmpty() ? "неизвестный процесс" : c.procName;
+            Theme.RoundedPanel card = Cards.card(sel);
+            Cards.Tile tile = new Cards.Tile();
+            tile.icon = AppIcons.get(c.path, 80, nm);
+            tile.badge = c.listening() ? "СЛУШАЕТ" : "СОЕДИНЕНИЕ";
+            tile.badgeColor = c.listening() ? Theme.SUCCESS : Theme.CYAN;
+            tile.selected = sel;
+            tile.locked = prot;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            connCardByKey.put(key, card);
+            connTileByKey.put(key, tile);
+
+            if (!prot) {
+                JCheckBox cb = Theme.check("", sel);
                 checks.put(key, cb);
-                rowCb = cb;
                 cb.addItemListener(e -> {
                     if (cb.isSelected()) selected.add(key); else selected.remove(key);
                     updateButtons();
+                    Cards.refreshSelection(connCardByKey, connTileByKey, selected);
                 });
-                left.add(cb);
             }
-            left.add(new JLabel(AppIcons.get(c.path, 24, c.procName.isEmpty() ? "?" : c.procName)));
-            row.add(left, BorderLayout.WEST);
 
-            String nm = c.procName.isEmpty() ? "неизвестный процесс" : c.procName;
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#E8EEF8;font-size:13.5px'>").append(esc(nm)).append("</b>")
-                    .append("<span style='color:#8FA3C0'>  PID ").append(c.pid).append("</span>")
-                    .append("  <span style='color:").append(c.listening() ? "#34D399" : "#60A5FA").append("'>")
-                    .append(esc(c.stateText())).append("</span>");
-            sub.append("<br><span style='font-family:Consolas;font-size:12px;color:#CBD5E1'>")
-                    .append(esc(c.proto)).append(" ").append(esc(c.localText()));
-            if (!c.listening()) sub.append(" → ").append(esc(c.remoteAddr)).append(":").append(c.remotePort);
-            sub.append("</span>");
-            if (!c.company.isEmpty()) sub.append(" <span style='color:#8FA3C0'>· ").append(esc(c.company)).append("</span>");
-            if (!c.path.isEmpty()) sub.append("<br><span style='font-family:Consolas;font-size:11.5px;color:#6F83A0'>").append(esc(c.path)).append("</span>");
-            if (!c.cmdline.isEmpty()) {
-                String cl = c.cmdline.length() > 140 ? c.cmdline.substring(0, 139) + "…" : c.cmdline;
-                sub.append("<br><span style='font-family:Consolas;font-size:11px;color:#6F83A0'>Запуск: ").append(esc(cl)).append("</span>");
-            }
-            if (prot) sub.append("<br><span style='color:#F5C04A'>Системный процесс — остановить и удалить из этого раздела нельзя</span>");
-            row.add(Theme.htmlLabel(sub.toString(), 640, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            if (rowCb != null) Theme.bindRow(row, rowCb);
-            Theme.onRightClick(row, me -> showMenu(c, me));
-            Theme.addRow(connCard, row);
+            String d = c.company.isEmpty() ? esc(Cards.shorten(c.stateText(), 40)) : esc(Cards.shorten(c.company, 40));
+
+            Cards.IconButton info = new Cards.IconButton("info", "Подробнее о соединении", null, () -> showConnDetails(c));
+            Cards.IconButton folder = new Cards.IconButton("openFolder", "Открыть папку с файлом", null, () -> openFolder(c));
+            folder.setEnabledAction(c.path != null && !c.path.isBlank());
+            Cards.IconButton trash = prot ? null : new Cards.IconButton("trash", "Остановить процесс", Theme.DANGER, () -> killConns(List.of(c)));
+            card.add(Cards.bottom(nm, ":" + c.localPort, Theme.NEON_PURPLE, d, info, folder, trash), BorderLayout.SOUTH);
+            if (!prot) Cards.installClick(card, () -> toggleConn(key));
+            Theme.onRightClick(card, me -> showMenu(c, me));
+            connCards.add(card);
         }
         if (shown == 0) {
-            JLabel l = Theme.plain(conns.isEmpty() ? "Слушателей и соединений localhost не найдено." : "По фильтру ничего не найдено.", 14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            connCard.add(l);
+            connCards.add(Cards.emptyLabel(conns.isEmpty() ? "Слушателей и соединений localhost не найдено." : "По фильтру ничего не найдено."));
         }
-        connCard.revalidate();
-        connCard.repaint();
+        Cards.finish(connCards, shown == 0);
         revalidate();
         repaint();
         status.setText("Слушателей: " + countListening() + " · соединений: " + countEstablished() + " · выбрано: " + selected.size());
@@ -320,58 +320,66 @@ public final class LocalHostPanel extends Page implements Screen {
     }
 
     private void renderHistory() {
-        histCard.removeAll();
-        if (hist.isEmpty()) {
-            JLabel l = Theme.plain("История localhost пока пуста — она заполняется автоматически при каждом обновлении списка слушателей.", 13.5f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(12, 0, 12, 0));
-            histCard.add(l);
-        }
+        histCards.removeAll();
+        int shown = 0;
         for (LocalHost.HistItem h : hist) {
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(8, 0, 8, 0));
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#E8EEF8;font-size:13px'>").append(esc(h.process)).append("</b>")
-                    .append("<span style='color:#34D399'>  слушал порт ").append(h.port).append(" (").append(esc(h.proto)).append(")</span>");
-            sub.append("<br><span style='color:#92A4BF'>Впервые замечен: ").append(esc(h.first)).append(" · последний раз: ").append(esc(h.last))
-                    .append(" · замечено раз: ").append(h.count).append("</span>");
-            if (!h.path.isEmpty()) sub.append("<br><span style='font-family:Consolas;font-size:11.5px;color:#6F83A0'>").append(esc(h.path)).append("</span>");
-            row.add(Theme.htmlLabel(sub.toString(), 700, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            Theme.addRow(histCard, row);
+            shown++;
+            Theme.RoundedPanel card = Cards.card(false);
+            Cards.Tile tile = new Cards.Tile();
+            tile.icon = AppIcons.get(h.path, 80, h.process);
+            tile.glyph = "clock";
+            tile.badge = "ИСТОРИЯ";
+            tile.badgeColor = Theme.CYAN;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            String d = esc(h.proto) + " · порт " + h.port;
+            Cards.IconButton info = new Cards.IconButton("info", "Подробнее об истории", null, () -> Theme.info(this, "История localhost",
+                    "<b style='font-size:14px'>" + esc(h.process) + "</b><br><br>"
+                            + "<b>Порт:</b> " + h.port + " (" + esc(h.proto) + ")<br>"
+                            + "<b>Впервые замечен:</b> " + esc(h.first) + "<br>"
+                            + "<b>Последний раз:</b> " + esc(h.last) + "<br>"
+                            + "<b>Замечено раз:</b> " + h.count
+                            + (h.path == null || h.path.isEmpty() ? "" : "<br><b>Путь:</b><br><span style='font-family:Consolas;font-size:11px'>" + esc(h.path) + "</span>")));
+            card.add(Cards.bottom(h.process, ":" + h.port, Theme.NEON_PURPLE, d, info), BorderLayout.SOUTH);
+            histCards.add(card);
         }
-        histCard.revalidate();
-        histCard.repaint();
+        if (shown == 0) {
+            histCards.add(Cards.emptyLabel("История localhost пока пуста — она заполняется автоматически при каждом обновлении списка слушателей."));
+        }
+        Cards.finish(histCards, shown == 0);
+        revalidate();
+        repaint();
     }
 
     private void renderQuarantine() {
-        quarCard.removeAll();
-        if (quar.isEmpty()) {
-            JLabel l = Theme.plain("Карантин пуст. Файлы, отправленные сюда, можно вернуть на место или удалить навсегда.", 13.5f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(12, 0, 12, 0));
-            quarCard.add(l);
-        }
+        quarCards.removeAll();
+        int shown = 0;
         for (LocalHost.QuarantineItem q : quar) {
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(8, 0, 8, 0));
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#E8EEF8;font-size:13px'>").append(esc(q.file.getFileName().toString())).append("</b>")
-                    .append("<span style='color:#92A4BF'>  · ").append(Utils.bytes(q.size)).append(" · ").append(esc(q.when)).append("</span>");
-            sub.append("<br><span style='color:#9FB3CE'>Исходный путь: </span><span style='font-family:Consolas;font-size:11.5px;color:#CBD5E1'>").append(esc(q.original)).append("</span>");
-            row.add(Theme.htmlLabel(sub.toString(), 620, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-            btns.setOpaque(false);
-            Theme.PillButton back = small("Вернуть", Theme.ACCENT_DARK, Color.WHITE);
-            back.addActionListener(e -> restoreQuarantine(q));
-            Theme.PillButton del = small("Удалить навсегда", Theme.DANGER_DARK, Color.WHITE);
-            del.addActionListener(e -> deleteQuarantine(q));
-            btns.add(back);
-            btns.add(del);
-            row.add(btns, BorderLayout.EAST);
-            Theme.addRow(quarCard, row);
+            shown++;
+            Theme.RoundedPanel card = Cards.card(false);
+            Cards.Tile tile = new Cards.Tile();
+            tile.glyph = "file";
+            tile.badge = "КАРАНТИН";
+            tile.badgeColor = Theme.WARN;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            String d = esc(q.when);
+            Cards.IconButton info = new Cards.IconButton("info", "Подробнее о файле в карантине", null, () -> Theme.info(this, "Файл в карантине",
+                    "<b style='font-size:14px'>" + esc(q.file.getFileName().toString()) + "</b><br><br>"
+                            + "<b>Размер:</b> " + Utils.bytes(q.size) + "<br>"
+                            + "<b>В карантине с:</b> " + esc(q.when) + "<br>"
+                            + "<b>Исходный путь:</b><br><span style='font-family:Consolas;font-size:11px'>" + esc(q.original) + "</span>"));
+            Cards.IconButton back = new Cards.IconButton("refresh", "Вернуть на место", Theme.SUCCESS, () -> restoreQuarantine(q));
+            Cards.IconButton del = new Cards.IconButton("trash", "Удалить навсегда", Theme.DANGER, () -> deleteQuarantine(q));
+            card.add(Cards.bottom(q.file.getFileName().toString(), Utils.bytes(q.size), Theme.NEON_PURPLE, d, info, back, del), BorderLayout.SOUTH);
+            quarCards.add(card);
         }
-        quarCard.revalidate();
-        quarCard.repaint();
+        if (shown == 0) {
+            quarCards.add(Cards.emptyLabel("Карантин пуст. Файлы, отправленные сюда, можно вернуть на место или удалить навсегда."));
+        }
+        Cards.finish(quarCards, shown == 0);
+        revalidate();
+        repaint();
     }
 
     private void renderBlocked() {

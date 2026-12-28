@@ -189,7 +189,18 @@ public final class UnlockDelete {
         try {
             return Files.deleteIfExists(p);
         } catch (Exception e) {
-            return false;
+            // Частая причина отказа — атрибут «Только чтение» (например, файлы из песочницы
+            // или из кэша приложений): снимаем его и пробуем ещё раз.
+            try {
+                if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.setAttribute(p, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
+                }
+            } catch (Exception ignored) {}
+            try {
+                return Files.deleteIfExists(p);
+            } catch (Exception e2) {
+                return false;
+            }
         }
     }
 

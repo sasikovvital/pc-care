@@ -110,7 +110,7 @@ public final class BrowserProcessControl {
                 + "Пока браузер открыт, он может блокировать файлы Cookies (особенно Яндекс Браузер) — "
                 + "тогда cookies не прочитаются.<br><br>"
                 + "Закрыть браузеры принудительно и прочитать cookies?<br>"
-                + "<span style='color:#FF4D6D'>Все вкладки будут закрыты; несохранённые данные могут потеряться.</span>";
+                + "<span style='color:#F87171'>Все вкладки будут закрыты; несохранённые данные могут потеряться.</span>";
         boolean yes = Theme.confirm(parent, "Браузеры открыты", msg, "Закрыть браузеры", true);
         if (!yes) {
             return new CloseResult(0, rs.size(), "Браузеры оставлены открытыми (" + names + ") — часть Cookies может быть недоступна.");

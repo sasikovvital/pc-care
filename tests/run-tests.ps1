@@ -45,6 +45,7 @@ Invoke-PcCareTest 'GenericWatchTestRun'
 Invoke-PcCareTest 'MultiToolExcludeTest'
 Invoke-PcCareTest 'SandboxTracesTest'
 Invoke-PcCareTest 'SnapshotTest'
+Invoke-PcCareTest 'TraceGenericTest'
 if ($SkipGui -or -not [Environment]::UserInteractive -or $env:GITHUB_ACTIONS -eq 'true') {
     Write-Host 'SKIP GUI tests: ProgressDialogTest, ProgressDialogPaintTest, TrayEyeTest'
     $results.Add('ProgressDialogTest=SKIP')

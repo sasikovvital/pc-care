@@ -16,45 +16,33 @@ import java.util.Set;
 
 /** Полная автозагрузка: реестр, Winlogon, папки, задачи планировщика, службы. */
 @SuppressWarnings("serial")
-public final class AutoRunPanel extends Page implements Screen {
-    private final Theme.RoundedPanel listCard = Theme.listCard();
-    private final JTextField filterField = new JTextField();
+public final class AutoRunPanel extends Page implements Screen, Searchable {
+    private final JPanel cardsPanel = Cards.grid();
     private final Map<String, JCheckBox> checks = new LinkedHashMap<>();
+    private final Map<String, Theme.RoundedPanel> cardByKey = new LinkedHashMap<>();
+    private final Map<String, Cards.Tile> tileByKey = new LinkedHashMap<>();
     private final Set<String> selected = new LinkedHashSet<>();
     private final Theme.PillButton refreshBtn = new Theme.PillButton("Обновить", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton disableBtn = new Theme.PillButton("Отключить выбранное", Theme.DANGER_DARK, Color.WHITE);
     private final JLabel status = Theme.plain("", 12.5f, Theme.MUTED);
+    private final JCheckBox showSystemBox = Theme.check("Показывать системные", true);
     private final JTextArea out = Theme.outputArea(7);
     private final List<WinAuto.Entry> entries = new ArrayList<>();
     private boolean loaded = false, busy = false;
+    private String searchQuery = "";
 
     public AutoRunPanel() {
         addL(Theme.screenHeader("🚀", "Автозагрузка",
-                "Все места, откуда программы запускаются вместе с Windows: реестр Run/RunOnce, Winlogon, папки автозагрузки, задачи планировщика и автоматические службы."));
+                "Все места, откуда программы запускаются вместе с Windows: реестр Run/RunOnce, Winlogon, папки автозагрузки, задачи планировщика и автоматические службы.",
+                "Жёлтая пометка «Внимание» — системный компонент, отключайте его, только если уверены. Красная «Файл не найден» — мёртвый элемент, его можно смело убирать. Замок — запись Winlogon, она только для просмотра. Перед отключением создаётся резервная копия в data\\backups рядом с программой; вернуть отключённое можно на вкладке «Резервные копии»."));
         gap(16);
-        addL(Theme.tip("Жёлтая пометка «Внимание» — системный компонент, отключайте его, только если уверены. Красная «Файл не найден» — мёртвый элемент, его можно смело убирать. Замок — запись Winlogon, она только для просмотра. Перед отключением создаётся резервная копия в data\\backups рядом с программой; вернуть отключённое можно на вкладке «Резервные копии»."));
-        gap(16);
-
-        filterField.setBackground(Theme.INPUT);
-        filterField.setForeground(Theme.TEXT);
-        filterField.setCaretColor(Theme.TEXT);
-        filterField.setFont(Theme.font(Font.PLAIN, 13.5f));
-        filterField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER, 1, true),
-                new EmptyBorder(8, 12, 8, 12)));
-        filterField.setPreferredSize(new Dimension(300, 36));
-        filterField.setToolTipText("Фильтр по названию, команде или источнику");
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { renderList(); }
-            @Override public void removeUpdate(DocumentEvent e) { renderList(); }
-            @Override public void changedUpdate(DocumentEvent e) { renderList(); }
-        });
 
         JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         filterRow.setOpaque(false);
-        filterRow.add(Theme.plain("Поиск:", 13f, Theme.MUTED));
-        filterRow.add(filterField);
         filterRow.add(status);
+        showSystemBox.setToolTipText("Отметьте, чтобы показывать системные элементы; снимите — скрыть их");
+        showSystemBox.addItemListener(e -> renderList());
+        filterRow.add(showSystemBox);
         addL(filterRow);
         gap(8);
 
@@ -68,7 +56,7 @@ public final class AutoRunPanel extends Page implements Screen {
         addL(actions);
         gap(10);
 
-        addL(listCard);
+        addL(cardsPanel);
         gap(14);
         addL(Theme.outputCard(out, 140));
         out.setText("Здесь появится результат отключения.");
@@ -138,74 +126,124 @@ public final class AutoRunPanel extends Page implements Screen {
         AppIcons.preloadExe(s);
     }
 
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        renderList();
+    }
+
+    private static Color kindColor(String kind) {
+        switch (kind == null ? "" : kind) {
+            case "file": return Theme.CYAN;
+            case "task": return Theme.SUCCESS;
+            case "service": return Theme.BLUE;
+            case "winlogon": return Theme.WARN;
+            default: return Theme.ACCENT;
+        }
+    }
+
+    /** Короткая подпись источника для карточки: «Планировщик · \\Microsoft\\Office · Ready» → «Microsoft Office». */
+    private static String shortSource(String source) {
+        if (source == null) return "";
+        String s = source.trim();
+        if (s.isEmpty()) return "";
+        if (s.contains("\\")) {
+            for (String part : s.split(" · ")) {
+                String t = part.trim();
+                if (!t.startsWith("\\")) continue;
+                StringBuilder out = new StringBuilder();
+                for (String seg : t.split("\\\\")) {
+                    String w = seg.trim();
+                    if (w.isEmpty() || w.equalsIgnoreCase("Ready") || w.matches("[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+                            || w.matches("\\{[0-9A-Fa-f-]{8,}\\}") || w.matches("[A-Za-z0-9._-]{24,}")) continue;
+                    if (out.length() > 0) out.append(' ');
+                    out.append(w);
+                    if (out.length() >= 24) break;
+                }
+                if (out.length() > 0) return out.toString();
+            }
+        }
+        int dot = s.indexOf(" · ");
+        return dot > 0 ? s.substring(0, dot) : s;
+    }
+
+    private void showEntryDetails(WinAuto.Entry e) {
+        StringBuilder b = new StringBuilder();
+        b.append("<b style='font-size:14px'>").append(esc(e.name)).append("</b><br><br>");
+        b.append("<b>Тип:</b> ").append(esc(shortKind(e.kind))).append("<br>");
+        if (e.source != null && !e.source.isEmpty()) b.append("<b>Источник:</b> ").append(esc(e.source)).append("<br>");
+        b.append("<b>Команда:</b><br><span style='font-family:Consolas;font-size:11.5px'>")
+                .append(esc(e.command == null || e.command.isEmpty() ? "(не указана)" : e.command)).append("</span><br>");
+        if (e.targetMissing) b.append("<br><span style='color:#F87171'>Файл не найден — элемент ссылается на отсутствующий файл.</span>");
+        else if (e.systemHint) b.append("<br><span style='color:#F5C04A'>Похоже на системный компонент — отключайте, только если уверены, что он не нужен.</span>");
+        Theme.info(this, "Об элементе автозагрузки", b.toString());
+    }
+
     private void renderList() {
-        listCard.removeAll();
+        cardsPanel.removeAll();
         checks.clear();
-        String q = filterField.getText() == null ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        cardByKey.clear();
+        tileByKey.clear();
+        String q = searchQuery;
         int shown = 0;
         for (WinAuto.Entry e : entries) {
+            boolean sysEntry = e.systemHint || "winlogon".equals(e.kind);
+            if (!showSystemBox.isSelected() && sysEntry) continue;
             String hay = ((e.name == null ? "" : e.name) + " " + (e.command == null ? "" : e.command) + " " + (e.source == null ? "" : e.source)).toLowerCase(Locale.ROOT);
             if (!q.isEmpty() && !hay.contains(q)) continue;
             shown++;
-            JPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(10, 0, 10, 0));
             String key = e.key();
-            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-            left.setOpaque(false);
-            JCheckBox rowCb = null;
-            if ("winlogon".equals(e.kind)) {
-                JLabel lock = new JLabel(new Theme.EmojiIcon("🔒", 13));
-                lock.setForeground(Theme.MUTED);
-                left.add(lock);
-            } else {
-                JCheckBox cb = Theme.check("", selected.contains(key));
+            boolean winlogon = "winlogon".equals(e.kind);
+            boolean sel = selected.contains(key);
+            Theme.RoundedPanel card = Cards.card(sel);
+            Cards.Tile tile = new Cards.Tile();
+            String isrc = iconSource(e);
+            tile.icon = AppIcons.get(isrc == null ? "" : isrc, 80, e.name);
+            tile.badge = shortKind(e.kind).toUpperCase(Locale.ROOT);
+            tile.badgeColor = kindColor(e.kind);
+            tile.selected = sel;
+            tile.locked = winlogon;
+            tile.setPreferredSize(new Dimension(240, 150));
+            card.add(tile, BorderLayout.CENTER);
+            cardByKey.put(key, card);
+            tileByKey.put(key, tile);
+
+            if (!winlogon) {
+                JCheckBox cb = Theme.check("", sel);
                 checks.put(key, cb);
-                rowCb = cb;
                 cb.addItemListener(ev -> {
                     if (cb.isSelected()) selected.add(key);
                     else selected.remove(key);
                     updateDisableButton();
+                    Cards.refreshSelection(cardByKey, tileByKey, selected);
                 });
-                left.add(cb);
             }
-            String isrc = iconSource(e);
-            JLabel appIcon = new JLabel(AppIcons.get(isrc == null ? "" : isrc, 26, e.name));
-            appIcon.setToolTipText(isrc == null ? e.name : isrc);
-            left.add(appIcon);
-            row.add(left, BorderLayout.WEST);
-            String cmd = e.command == null ? "" : e.command;
-            if (cmd.length() > 130) cmd = cmd.substring(0, 129) + "…";
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#E8EEF8;font-size:13.5px'>").append(esc(e.name)).append("</b><br>");
-            sub.append("<span style='color:#8FA3C0'>").append(esc(e.source)).append("</span><br>");
-            sub.append("<span style='font-family:Consolas;font-size:12px;color:#CBD5E1'>").append(esc(cmd.isEmpty() ? "(команда не указана)" : cmd)).append("</span>");
-            if (e.targetMissing) {
-                sub.append("<br><b style='color:#F87171'>").append("winlogon".equals(e.kind)
-                        ? "Внимание: значение указывает на несуществующий файл — возможно повреждение или вредоносное изменение."
-                        : "Файл не найден — элемент ссылается на отсутствующий файл, его можно безопасно отключить").append("</b>");
+
+            String d = "<span style='color:#92A4BF'>" + esc(Cards.shorten(shortSource(e.source), 40)) + "</span>";
+            String badgeText = "";
+            Color badgeColor = Theme.WARN;
+            if (winlogon) {
+                badgeText = "только просмотр";
+            } else if (e.targetMissing) {
+                badgeText = "файл не найден";
+                badgeColor = Theme.DANGER;
             } else if (e.systemHint) {
-                String hint;
-                switch (e.kind) {
-                    case "winlogon": hint = "Системная запись входа в Windows — только для просмотра, не отключается"; break;
-                    case "task": hint = "Системная задача Windows — отключайте, только если уверены"; break;
-                    case "service": hint = "Служба запускается автоматически вместе с Windows — отключайте, только если уверены, что она не нужна"; break;
-                    default: hint = "Внимание: похоже на системный компонент — отключайте, только если уверены";
-                }
-                sub.append("<br><span style='color:#F5C04A'>").append(hint).append("</span>");
+                badgeText = "системный";
             }
-            row.add(Theme.htmlLabel(sub.toString(), 660, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            if (rowCb != null) Theme.bindRow(row, rowCb);
-            Theme.onRightClick(row, me -> showMenu(e, me));
-            Theme.addRow(listCard, row);
+
+            Cards.IconButton info = new Cards.IconButton("info", "Подробнее об элементе", null, () -> showEntryDetails(e));
+            Cards.IconButton folder = new Cards.IconButton("openFolder", "Открыть папку с файлом", null, () -> openLocation(e));
+            folder.setEnabledAction(!winlogon && locationOf(e) != null);
+            Cards.IconButton trash = winlogon ? null : new Cards.IconButton("trash", "Отключить элемент", Theme.DANGER, () -> disableEntries(List.of(e)));
+            card.add(Cards.bottom(e.name, badgeText, badgeColor, d.toString(), info, folder, trash), BorderLayout.SOUTH);
+            if (!winlogon) Cards.installClick(card, () -> toggleKey(key));
+            Theme.onRightClick(card, me -> showMenu(e, me));
+            cardsPanel.add(card);
         }
         if (shown == 0) {
-            JLabel l = Theme.plain(entries.isEmpty() ? "Элементы автозагрузки не найдены." : "По фильтру ничего не найдено.", 14f, Theme.MUTED);
-            l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            listCard.add(l);
+            cardsPanel.add(Cards.emptyLabel(entries.isEmpty() ? "Элементы автозагрузки не найдены." : "По фильтру ничего не найдено."));
         }
-        listCard.revalidate();
-        listCard.repaint();
+        Cards.finish(cardsPanel, shown == 0);
         revalidate();
         repaint();
         int system = 0;

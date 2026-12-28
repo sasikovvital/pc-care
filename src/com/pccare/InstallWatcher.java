@@ -34,6 +34,8 @@ public final class InstallWatcher {
     private static volatile String approvedInstallerPath = null;
     /** Уже отслеживаемые пути: не запускаем параллельное отслеживание одного и того же установщика. */
     private static final Set<String> TRACKING_PATHS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Кэш PID процессов в песочнице PCCareSandbox: обновляется в фоне, чтобы не тормозить перехват запуском Start.exe. */
+    private static volatile Set<Integer> BOX_PIDS = Set.of();
 
     /** Сведения об установщике, снятые в момент обнаружения (процесс может успеть завершиться). */
     private static final class Detected {
@@ -114,6 +116,15 @@ public final class InstallWatcher {
     /** Ручные операции установки/песочницы: на это время автоперехват не вмешивается. */
     public static void setManualTracking(boolean b) { manualBusy = b; }
 
+    /** Идёт удаление программы: на это время авто-песочница не перехватывает деинсталлятор и его дочерние процессы. */
+    private static final java.util.concurrent.atomic.AtomicInteger UNINSTALL_DEPTH = new java.util.concurrent.atomic.AtomicInteger();
+
+    public static void beginUninstall() { UNINSTALL_DEPTH.incrementAndGet(); }
+
+    public static void endUninstall() { UNINSTALL_DEPTH.updateAndGet(v -> Math.max(0, v - 1)); }
+
+    private static boolean isUninstalling() { return UNINSTALL_DEPTH.get() > 0; }
+
     /** Пользователь одобрил установку в систему: пропускаем только этот конкретный установщик. */
     public static void setApprovedInstaller(String installerPath) {
         try {
@@ -145,6 +156,22 @@ public final class InstallWatcher {
         Thread t = new Thread(InstallWatcher::loop, "pc-care-install-watch");
         t.setDaemon(true);
         t.start();
+        // Фоновое обновление списка процессов песочницы: горячий цикл не должен ждать Start.exe.
+        Thread bp = new Thread(() -> {
+            while (true) {
+                try {
+                    if (autoSandboxEnabled() && SandboxBridge.sandboxieAvailable() && SandboxBridge.sandboxieDriverRunning()) {
+                        List<Integer> ids = SandboxBridge.boxProcessIds();
+                        BOX_PIDS = new HashSet<>(ids);
+                    }
+                    Thread.sleep(1500);
+                } catch (Throwable ignored) {
+                    try { Thread.sleep(1500); } catch (InterruptedException ie) { return; }
+                }
+            }
+        }, "pc-care-box-pids");
+        bp.setDaemon(true);
+        bp.start();
     }
 
     private static void markAllSeen(Set<Long> seen) {
@@ -174,12 +201,12 @@ public final class InstallWatcher {
         markAllSeen(seen);
         while (true) {
             try {
-                Thread.sleep(autoSandboxEnabled() ? 300 : 1200);
+                Thread.sleep(autoSandboxEnabled() ? 150 : 1200);
                 if (!autoEnabled()) {
                     markAllSeen(seen);
                     continue;
                 }
-                if (!autoSandboxEnabled() && manualBusy) {
+                if (isUninstalling() || manualBusy) {
                     markAllSeen(seen);
                     continue;
                 }
@@ -201,7 +228,7 @@ public final class InstallWatcher {
                 }
                 for (Detected d : fresh) {
                     try {
-                        if (BlockedPrograms.isBlocked(d.path) || AllowedPrograms.isAllowed(d.path)) continue;
+                        if (isUninstalling() || manualBusy) break;
                         if (isApprovedInstaller(d.ph)) continue;
                         if (autoSandboxEnabled()) {
                             if (!isBoxProcess(d.ph.pid())) interceptToSandbox(d.ph, d);
@@ -216,6 +243,7 @@ public final class InstallWatcher {
     }
 
     private static boolean isInstaller(ProcessHandle ph) {
+        if (isUninstalling()) return false;
         try {
             String cmd = ph.info().command().orElse("");
             if (cmd.isEmpty()) return false;
@@ -256,6 +284,9 @@ public final class InstallWatcher {
                     || base.endsWith(".com") || base.endsWith(".scr") || base.endsWith(".pif");
             if (!userExecutable || !Files.isRegularFile(exe)) return false;
 
+            // Деинсталляторы никогда не перехватываем в песочницу — даже из Temp/Загрузок.
+            if (base.contains("unins") || base.contains("uninstall")) return false;
+
             String user = userProfile();
             String temp = envPath("TEMP", "");
             String localAppData = envPath("LOCALAPPDATA", "");
@@ -280,7 +311,6 @@ public final class InstallWatcher {
 
             // Общие признаки установщика — без привязки к названиям конкретных программ
             boolean installerName = base.contains("setup") || base.contains("install") || base.contains("установ");
-            if (base.contains("unins") || base.contains("uninstall")) return false;
 
             boolean inAppData = (!localAppData.isEmpty() && startsWithDir(low, localAppData))
                     || (!appData.isEmpty() && startsWithDir(low, appData));
@@ -342,15 +372,23 @@ public final class InstallWatcher {
 
     private static boolean isBoxProcess(long pid) {
         try {
-            return SandboxBridge.boxProcessIds().contains((int) pid);
-        } catch (Throwable ignored) {
-            return false;
-        }
+            Set<Integer> cache = BOX_PIDS;
+            if (cache.contains((int) pid)) return true;
+            // Процесс, порождённый процессом из песочницы, тоже считаем процессом песочницы.
+            ProcessHandle ph = ProcessHandle.of(pid).orElse(null);
+            for (int depth = 0; ph != null && depth < 6; depth++) {
+                ProcessHandle parent = ph.parent().orElse(null);
+                if (parent == null) break;
+                if (cache.contains((int) parent.pid())) return true;
+                ph = parent;
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     /** Авто-перехват: остановить подозрительную программу/установщик и отправить копию в PCCareSandbox. */
     private static void interceptToSandbox(ProcessHandle ph, Detected d) {
-        if (isApprovedInstaller(ph)) return;
+        if (isUninstalling() || isApprovedInstaller(ph)) return;
         long pid = ph.pid();
         String cmd = d.path;
         String base = d.name;

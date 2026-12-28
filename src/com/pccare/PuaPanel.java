@@ -23,12 +23,18 @@ import java.util.Set;
  * и управлять фоновым монитором и автозагрузкой PC Care.
  */
 @SuppressWarnings("serial")
-public final class PuaPanel extends Page implements Screen {
+public final class PuaPanel extends Page implements Screen, Searchable {
+    private String searchQuery = "";
+
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        renderList();
+    }
     private static final String RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     private static final String RUN_VALUE = "PCCareBackground";
 
     private final Theme.RoundedPanel listCard = Theme.listCard();
-    private final JTextField filterField = new JTextField();
     private final Map<String, JCheckBox> checks = new LinkedHashMap<>();
     private final Set<String> selected = new LinkedHashSet<>();
     private final Theme.PillButton scanBtn = new Theme.PillButton("Проверить сейчас", new Color(0x2A3A57), Theme.TEXT);
@@ -45,12 +51,11 @@ public final class PuaPanel extends Page implements Screen {
     public PuaPanel() {
         addL(Theme.screenHeader("🛡", "Нежелательные программы (PUA)",
                 "Проверка на легальные, но навязчивые и рекламные программы: 360 Total Security, Mail.ru Guard, Amigo, Search Protect и другие. "
-                        + "PC Care не трогает ваши Яндекс Браузер, MAX, Skrinshoter и драйвер USB Adapter."));
-        gap(16);
-        addL(Theme.tip("Это не вирусы, а нежелательные программы (PUA/PUP): антивирусные базы ClamAV их обычно не помечают. "
-                + "PC Care сверяет установленные программы и автозагрузку с собственными правилами. "
-                + "Установленные программы удаляются их штатным деинсталлятором (может открыться его окно), связанные записи автозагрузки отключаются с резервной копией. "
-                + "Удаление необратимо — сохраните нужные данные."));
+                        + "PC Care не трогает ваши Яндекс Браузер, MAX, Skrinshoter и драйвер USB Adapter.",
+                "Это не вирусы, а нежелательные программы (PUA/PUP): антивирусные базы ClamAV их обычно не помечают. "
+                        + "PC Care сверяет установленные программы и автозагрузку с собственными правилами. "
+                        + "Установленные программы удаляются их штатным деинсталлятором (может открыться его окно), связанные записи автозагрузки отключаются с резервной копией. "
+                        + "Удаление необратимо — сохраните нужные данные."));
         gap(14);
 
         Theme.RoundedPanel settingsCard = new Theme.RoundedPanel(14, Theme.CARD);
@@ -90,25 +95,8 @@ public final class PuaPanel extends Page implements Screen {
         updateMonitorStatus();
         gap(14);
 
-        filterField.setBackground(Theme.INPUT);
-        filterField.setForeground(Theme.TEXT);
-        filterField.setCaretColor(Theme.TEXT);
-        filterField.setFont(Theme.font(Font.PLAIN, 13.5f));
-        filterField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER, 1, true),
-                new EmptyBorder(8, 12, 8, 12)));
-        filterField.setPreferredSize(new Dimension(300, 36));
-        filterField.setToolTipText("Фильтр по названию, издателю, причине или расположению");
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { renderList(); }
-            @Override public void removeUpdate(DocumentEvent e) { renderList(); }
-            @Override public void changedUpdate(DocumentEvent e) { renderList(); }
-        });
-
         JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         filterRow.setOpaque(false);
-        filterRow.add(Theme.plain("Поиск:", 13f, Theme.MUTED));
-        filterRow.add(filterField);
         filterRow.add(status);
         addL(filterRow);
         gap(8);
@@ -194,7 +182,7 @@ public final class PuaPanel extends Page implements Screen {
     private void renderList() {
         listCard.removeAll();
         checks.clear();
-        String q = filterField.getText() == null ? "" : filterField.getText().trim().toLowerCase(Locale.ROOT);
+        String q = searchQuery;
         int shown = 0;
         for (PuaScanner.Finding f : findings) {
             String hay = ((f.name == null ? "" : f.name) + " " + (f.publisher == null ? "" : f.publisher) + " "
@@ -231,7 +219,7 @@ public final class PuaPanel extends Page implements Screen {
             sub.append(" <span style='color:").append(severityColor(f.severity)).append("'>· ").append(severityRu(f.severity)).append("</span><br>");
             sub.append("<span style='color:#F5C04A'>").append(esc(f.reason)).append("</span>");
             if (f.location != null && !f.location.isBlank()) {
-                sub.append("<br><span style='font-family:Consolas;font-size:11.5px;color:#CBD5E1'>").append(esc(shorten(f.location, 150))).append("</span>");
+                sub.append("<br><span style='font-family:Consolas;font-size:11.5px;color:#B8C0D6'>").append(esc(shorten(f.location, 150))).append("</span>");
             }
             if (f.entries != null && !f.entries.isEmpty()) {
                 sub.append("<br><span style='color:#8FA3C0'>Связанных записей автозагрузки: ").append(f.entries.size()).append("</span>");

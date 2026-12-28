@@ -6,7 +6,7 @@ if (Test-Path $classes) { Remove-Item -Recurse -Force $classes }
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
 
 $sources = Get-ChildItem (Join-Path $root 'src\com\pccare\*.java') | ForEach-Object { $_.FullName }
-& javac --release 17 -encoding UTF-8 -d $classes @sources
+& javac --release 17 -encoding UTF-8 -cp (Join-Path $root 'lib\*') -d $classes @sources
 if ($LASTEXITCODE -ne 0) { Write-Host 'BUILD FAILED: javac error'; exit 1 }
 
 $jhome = $env:JAVA_HOME
@@ -29,6 +29,22 @@ if (Test-Path $webpJar) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::ExtractToDirectory($webpJar, $deps)
     $jarArgs += @('-C', $deps, '.')
+}
+# JavaFX 21 (base/graphics/media/swing) из lib — классы и нативные DLL упаковываются в pc-care.jar
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+foreach ($fxJar in Get-ChildItem (Join-Path $root 'lib') -Filter 'javafx-*-win.jar' -ErrorAction SilentlyContinue) {
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($fxJar.FullName)
+    try {
+        foreach ($entry in $zip.Entries) {
+            $nm = $entry.FullName
+            if ([string]::IsNullOrEmpty($nm) -or $nm.EndsWith('/')) { continue }
+            if ($nm -eq 'module-info.class' -or $nm -like 'META-INF/MANIFEST.MF' -or $nm -like 'META-INF/*.SF' -or $nm -like 'META-INF/*.RSA' -or $nm -like 'META-INF/*.DSA') { continue }
+            $dest = Join-Path $deps $nm
+            $dir = Split-Path -Parent $dest
+            if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            if (-not (Test-Path $dest)) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $false) }
+        }
+    } finally { $zip.Dispose() }
 }
 & $jarTool @jarArgs
 if ($LASTEXITCODE -ne 0) { Write-Host 'BUILD FAILED: jar error'; exit 1 }

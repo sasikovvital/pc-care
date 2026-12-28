@@ -30,7 +30,14 @@ import java.util.concurrent.Executors;
 
 /** Галерея медиа из локальной истории и cookies: миниатюры, двойной клик — просмотр/прослушивание, скачивание. */
 @SuppressWarnings({"serial", "this-escape"})
-public final class MediaGalleryDialog extends JPanel implements Screen {
+public final class MediaGalleryDialog extends JPanel implements Screen, Searchable {
+    private String searchQuery = "";
+
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        if (searchStarted) render();
+    }
     private static final int PAGE_SIZE = 300;
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
     private static final java.util.concurrent.Semaphore EDGE_SEM = new java.util.concurrent.Semaphore(2);
@@ -38,7 +45,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
         try { ImageIO.scanForPlugins(); } catch (Throwable ignored) {}
     }
 
-    private static final class MediaItem {
+    static final class MediaItem {
         String browser = "", profile = "", domain = "", title = "", fileName = "", url = "", kind = "", dateText = "", localPath = "";
         boolean direct, fromCookie, fromDownload, fromCache, selected;
         volatile int onlineState; // 0 — не проверено, 1 — доступно из интернета, 2 — недоступно
@@ -46,7 +53,6 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
 
     private final List<MediaItem> items = new ArrayList<>();
     private final JPanel gallery = new JPanel(new GridLayout(0, 4, 14, 14));
-    private final JTextField searchField = new JTextField();
     private final JComboBox<String> filterBox = new JComboBox<>(new String[]{
             "Все", "Фото", "Видео", "Аудио", "Локальные (кэш/загрузки)",
             "Только интернет-ссылки", "Доступные из интернета", "Недоступные из интернета"});
@@ -57,6 +63,14 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
     private final Theme.PillButton showAllBtn = new Theme.PillButton("Показать все", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton moreBtn = new Theme.PillButton("Показать ещё", new Color(0x2A3A57), Theme.TEXT);
     private final JProgressBar progressBar = new JProgressBar(0, 100);
+    private final CardLayout centerCard = new CardLayout();
+    private final JPanel centerHost = new JPanel(centerCard);
+    private final JPanel resultsRow = new JPanel();
+    private final Map<Integer, Chip> filterChips = new LinkedHashMap<>();
+    private boolean searchStarted;
+    private boolean toastPending;
+    private JWindow toastWindow;
+    private boolean dragExportStarted;
     private volatile boolean availabilityRunning;
     private final Map<MediaItem, Theme.RoundedPanel> cardMap = new java.util.IdentityHashMap<>();
     private javax.swing.Timer clickTimer;
@@ -156,6 +170,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                 loaded = true;
                 busy = false;
                 progressBar.setVisible(false);
+                toastPending = true;
                 render();
                 StringBuilder sb = new StringBuilder("Готово: cookies " + cs.size() + ", записей истории/загрузок/кэша " + hs.size());
                 for (String n : notes) sb.append(" · ").append(n);
@@ -168,8 +183,9 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
     }
 
     private int calcCols() {
-        int w = getWidth() > 0 ? getWidth() : 1180;
-        return Math.max(1, Math.min(7, Math.max(2, (w - 40) / 250)));
+        int w = getWidth() > 0 ? getWidth() : 700;
+        if (w <= 0) w = 700;
+        return Math.max(1, Math.min(5, Math.max(2, (w - 20) / 212)));
     }
 
     private void updateColumnsIfNeeded() {
@@ -181,13 +197,13 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
         if (w instanceof JFrame f) {
             boolean max = f.getExtendedState() == JFrame.MAXIMIZED_BOTH;
             f.setExtendedState(max ? JFrame.NORMAL : JFrame.MAXIMIZED_BOTH);
-            btn.setText(max ? "⛶ Весь экран" : "🗗 Обычный размер");
+            btn.setText(max ? "Весь экран" : "Обычный размер");
         } else if (w != null) {
             Rectangle maxBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
             boolean max = w.getWidth() >= maxBounds.width - 30 && w.getHeight() >= maxBounds.height - 30;
             if (max) { w.setSize(1180, 820); w.setLocationRelativeTo(null); }
             else { w.setBounds(maxBounds); }
-            btn.setText(max ? "⛶ Весь экран" : "🗗 Обычный размер");
+            btn.setText(max ? "Весь экран" : "Обычный размер");
         }
     }
 
@@ -308,10 +324,10 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                 JButton b = new JButton("▾") {
                     @Override protected void paintComponent(Graphics g) {
                         Graphics2D g2 = (Graphics2D) g.create();
+                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
                         g2.setColor(Theme.INPUT); g2.fillRect(0, 0, getWidth(), getHeight());
-                        g2.setColor(Theme.NEON_CYAN); g2.setFont(Theme.font(Font.BOLD, 13f));
-                        FontMetrics fm = g2.getFontMetrics();
-                        g2.drawString("▾", Math.max(2, (getWidth() - fm.stringWidth("▾")) / 2), (getHeight() - fm.getHeight()) / 2 + fm.getAscent());
+                        Theme.paintChevronDown(g2, getWidth() / 2.0, getHeight() / 2.0, 4.2, Theme.NEON_CYAN);
                         g2.dispose();
                     }
                 };
@@ -340,100 +356,293 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
     }
 
     private void buildUi() {
-        JPanel root = new JPanel(new BorderLayout(0, 12));
-        root.setBackground(Theme.BG);
-        root.setBorder(new EmptyBorder(18, 20, 14, 20));
+        JPanel root = new JPanel(new BorderLayout(0, 8));
+        root.setOpaque(false);
+        root.setBorder(new EmptyBorder(4, 0, 0, 0));
 
         JPanel top = new JPanel();
         top.setOpaque(false);
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
 
-        JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        // Шапка раздела: розовый кружок с иконкой, «Медиа» и подзаголовок
+        JPanel header = new JPanel(new BorderLayout(12, 0));
         header.setOpaque(false);
         header.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel icon = new JLabel(new Theme.EmojiIcon("🎬", 24));
-        icon.setForeground(Theme.TEXT);
-        header.add(icon);
+        JPanel brand = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        brand.setOpaque(false);
+        brand.add(circleIcon("media", Theme.MEDIA, 38));
         JPanel titles = new JPanel();
         titles.setOpaque(false);
         titles.setLayout(new BoxLayout(titles, BoxLayout.Y_AXIS));
         JLabel t1 = new JLabel("Медиа");
-        t1.setFont(Theme.font(Font.BOLD, 23f)); t1.setForeground(Theme.TEXT);
-        JLabel t2 = Theme.plain("Картинки, видео и аудио из локальной истории и cookies браузеров. Выберите браузер в разделе «Куки браузера» и нажмите «Обновить».", 12.5f, Theme.MUTED);
-        titles.add(t1); titles.add(t2);
-        header.add(titles);
-        header.setVisible(!embedded);
+        t1.setFont(Theme.font(Font.BOLD, 17.5f));
+        t1.setForeground(Theme.TEXT);
+        t1.setAlignmentX(Component.LEFT_ALIGNMENT);
+        titles.add(t1);
+        brand.add(titles);
+        header.add(brand, BorderLayout.WEST);
+        JPanel infoWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 8));
+        infoWrap.setOpaque(false);
+        infoWrap.add(iconCircleButton("help", "Как работает поиск медиа", () ->
+                Theme.info(this, "Медиа",
+                        "Картинки, видео и аудио из истории и куков выбранного браузера.<br><br>"
+                                + "Поиск идёт только по локальной истории и cookies выбранного браузера — сайты не опрашиваются.<br><br>"
+                                + "Клик по карточке — отметить. Ctrl+клик — добавить/убрать из выбора. Протяжка мышью — выделить несколько. Двойной клик — открыть.<br>"
+                                + "Перетащите карточку на папку справа — файл скачается в неё.")));
+        header.add(infoWrap, BorderLayout.EAST);
         top.add(header);
-        if (!embedded) top.add(Box.createVerticalStrut(10));
+        top.add(Box.createVerticalStrut(10));
 
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        controls.setOpaque(false);
-        controls.setAlignmentX(Component.LEFT_ALIGNMENT);
-        styleField(searchField);
-        searchField.setToolTipText("Поиск по домену, названию, имени файла или браузеру");
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { render(); }
-            @Override public void removeUpdate(DocumentEvent e) { render(); }
-            @Override public void changedUpdate(DocumentEvent e) { render(); }
-        });
-        controls.add(searchField);
-        styleCombo(filterBox);
-        filterBox.addActionListener(e -> render());
-        controls.add(filterBox);
-        controls.add(countLabel);
-        top.add(controls);
+        // Строка поиска: кнопка «Поиск» и подсказка
+        JPanel searchRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        searchRow.setOpaque(false);
+        searchRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        Theme.PillButton searchBtn = new Theme.PillButton("Поиск", new Color(0x4C1D95), Color.WHITE, new Theme.EmojiIcon("🔍", 14));
+        searchBtn.setToolTipText("Найти картинки, видео и аудио в истории и куках");
+        searchBtn.addActionListener(e -> startSearch());
+        searchRow.add(searchBtn);
+        top.add(searchRow);
         top.add(Box.createVerticalStrut(8));
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        buttons.setOpaque(false);
-        buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        // Строка результатов: чипсы-фильтры, счётчик и действия
+        resultsRow.setLayout(new WrapLayout(FlowLayout.LEFT, 6, 6));
+        resultsRow.setOpaque(false);
+        resultsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        String[] fLabels = {"Все", "Фото", "Видео", "Аудио"};
+        String[] fIcons = {"media", "image", "media", "music"};
+        for (int i = 0; i < fLabels.length; i++) {
+            final int idx = i;
+            Chip chip = new Chip(fLabels[i], fIcons[i], Theme.MEDIA, () -> selectFilter(idx));
+            chip.setSelected(i == 0);
+            filterChips.put(idx, chip);
+            resultsRow.add(chip);
+        }
+        countLabel.setFont(Theme.font(Font.PLAIN, 12f));
+        countLabel.setForeground(Theme.MUTED);
+        countLabel.setBorder(new EmptyBorder(0, 8, 0, 4));
+        resultsRow.add(countLabel);
+        resultsRow.add(linkAction("check", "Выбрать все", this::toggleSelectAll));
+        selectBtn.setVisible(false);
         selectBtn.addActionListener(e -> toggleSelectAll());
         downloadBtn.addActionListener(e -> downloadSelected());
-        Theme.PillButton refreshBtn = new Theme.PillButton("Обновить", Theme.ACCENT_DARK, Color.WHITE, new Theme.EmojiIcon("🔄", 14));
-        refreshBtn.addActionListener(e -> reload());
-        Theme.PillButton fullBtn = new Theme.PillButton("⛶ Весь экран", new Color(0x2A3A57), Theme.TEXT);
-        fullBtn.addActionListener(e -> toggleFullscreen(fullBtn));
-        moreBtn.addActionListener(e -> { displayLimit += PAGE_SIZE; render(); });
-        showAllBtn.addActionListener(e -> {
-            searchField.setText("");
-            filterBox.setSelectedIndex(0);
-            displayLimit = PAGE_SIZE;
-            render();
-        });
-        buttons.add(selectBtn);
-        buttons.add(downloadBtn);
-        buttons.add(refreshBtn);
-        buttons.add(fullBtn);
-        buttons.add(showAllBtn);
-        buttons.add(moreBtn);
-        top.add(buttons);
-        top.add(Box.createVerticalStrut(6));
+        resultsRow.add(downloadBtn);
+        resultsRow.setVisible(false);
+        top.add(resultsRow);
+        top.add(Box.createVerticalStrut(4));
         statusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        statusLabel.setText("Двойной клик по фото — открыть изображение, по аудио/видео — запустить; видео-страницы откроются в браузере. Одинарный клик — отметить.");
+        statusLabel.setFont(Theme.font(Font.PLAIN, 11.5f));
+        statusLabel.setText("");
+        statusLabel.setVisible(true);
         top.add(statusLabel);
         progressBar.setStringPainted(true);
         progressBar.setString("");
-        progressBar.setForeground(Theme.NEON_CYAN);
+        progressBar.setForeground(Theme.MEDIA);
         progressBar.setBackground(Theme.INPUT);
         progressBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(Theme.BORDER, 1, true), new EmptyBorder(2, 4, 2, 4)));
         progressBar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        progressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 20));
+        progressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 18));
         progressBar.setVisible(false);
         top.add(Box.createVerticalStrut(4));
         top.add(progressBar);
         root.add(top, BorderLayout.NORTH);
 
-        gallery.setOpaque(false);
-        JScrollPane sp = new JScrollPane(gallery);
-        sp.setBorder(null); sp.setOpaque(false); sp.getViewport().setOpaque(false);
-        sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        sp.getVerticalScrollBar().setUnitIncrement(22);
-        root.add(sp, BorderLayout.CENTER);
+        // Центр: пустое состояние и сетка карточек
+        centerHost.setOpaque(false);
+        centerHost.add(buildEmptyState(), "empty");
+        centerHost.add(buildGridPanel(), "grid");
+        root.add(centerHost, BorderLayout.CENTER);
         add(root, BorderLayout.CENTER);
         addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent e) { updateColumnsIfNeeded(); }
         });
+        showCenter();
+    }
+
+    private void startSearch() {
+        toastPending = true;
+        if (liveLoad && !loaded && !busy) {
+            searchStarted = true;
+            showCenter();
+            reload();
+            return;
+        }
+        searchStarted = true;
+        displayLimit = PAGE_SIZE;
+        showCenter();
+    }
+
+    private void showCenter() {
+        resultsRow.setVisible(searchStarted);
+        centerCard.show(centerHost, searchStarted ? "grid" : "empty");
+        if (searchStarted) render();
+        else countLabel.setText("");
+        revalidate();
+        repaint();
+    }
+
+    private void selectFilter(int idx) {
+        for (Map.Entry<Integer, Chip> en : filterChips.entrySet()) en.getValue().setSelected(en.getKey() == idx);
+        filterBox.setSelectedIndex(Math.max(0, Math.min(3, idx)));
+        displayLimit = PAGE_SIZE;
+        render();
+    }
+
+    private JComponent buildGridPanel() {
+        Theme.RoundedPanel wrap = new Theme.RoundedPanel(14, new Color(0x10131D), Theme.BORDER_SOFT);
+        wrap.setLayout(new BorderLayout());
+        gallery.setOpaque(false);
+        gallery.setBorder(new EmptyBorder(14, 14, 14, 14));
+        JScrollPane sp = new JScrollPane(gallery);
+        sp.setBorder(null);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sp.getVerticalScrollBar().setUI(new FlatScrollBarUI());
+        sp.getVerticalScrollBar().setUnitIncrement(22);
+        wrap.add(sp, BorderLayout.CENTER);
+        JPanel foot = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 6));
+        foot.setOpaque(false);
+        moreBtn.addActionListener(e -> { displayLimit += PAGE_SIZE; render(); });
+        foot.add(moreBtn);
+        wrap.add(foot, BorderLayout.SOUTH);
+        return wrap;
+    }
+
+    private JComponent buildEmptyState() {
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setOpaque(false);
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+
+        JComponent circle = new JComponent() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, w / 2.0, Theme.alpha(Theme.MEDIA, 30));
+                Icons.paint(g2, "play", (w - 30) / 2.0, (h - 30) / 2.0, 30, Theme.MEDIA);
+                g2.dispose();
+            }
+            @Override public Dimension getPreferredSize() { return new Dimension(76, 76); }
+            @Override public Dimension getMaximumSize() { return getPreferredSize(); }
+            @Override public Dimension getMinimumSize() { return getPreferredSize(); }
+        };
+        circle.setAlignmentX(Component.CENTER_ALIGNMENT);
+        box.add(circle);
+        box.add(Box.createVerticalStrut(16));
+
+        JLabel title = new JLabel("Найдите картинки, видео и аудио в истории и куках");
+        title.setFont(Theme.font(Font.BOLD, 18f));
+        title.setForeground(Theme.TEXT);
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        box.add(title);
+        box.add(Box.createVerticalStrut(12));
+
+        JLabel text = Theme.htmlLabel(
+                "PC Care просмотрит локальную историю и куки выбранного браузера —<br>"
+                        + "видео, фото, аудио и ссылки на них. Ничего не проверяется в интернете<br>"
+                        + "и не открывается без вашего действия.<br><br>"
+                        + "Найденные файлы можно открыть, скачать выбранные<br>"
+                        + "или перетащить карточку на папку сохранения справа.", 520, 12.5f, Theme.MUTED);
+        text.setAlignmentX(Component.CENTER_ALIGNMENT);
+        text.setHorizontalAlignment(SwingConstants.CENTER);
+        box.add(text);
+        box.add(Box.createVerticalStrut(18));
+
+        Theme.PillButton go = new Theme.PillButton("Поиск", new Color(0x4C1D95), Color.WHITE, new Theme.EmojiIcon("🔍", 14));
+        go.setAlignmentX(Component.CENTER_ALIGNMENT);
+        go.setToolTipText("Найти картинки, видео и аудио в истории и куках выбранного браузера");
+        go.addActionListener(e -> startSearch());
+        JPanel goWrap = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        goWrap.setOpaque(false);
+        goWrap.setAlignmentX(Component.CENTER_ALIGNMENT);
+        goWrap.add(go);
+        box.add(goWrap);
+
+        p.add(box);
+        return p;
+    }
+
+    @SuppressWarnings("serial")
+    private static JComponent circleIcon(String icon, Color accent, int size) {
+        return new JComponent() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, w / 2.0, Theme.alpha(accent, 46));
+                Theme.drawRound(g2, 0.5, 0.5, w - 1, h - 1, w / 2.0, Theme.alpha(accent, 120), 1f);
+                double s = Math.min(18, w * 0.5);
+                Icons.paint(g2, icon, (w - s) / 2.0, (h - s) / 2.0, s, accent);
+                g2.dispose();
+            }
+            @Override public Dimension getPreferredSize() { return new Dimension(size, size); }
+            @Override public Dimension getMinimumSize() { return getPreferredSize(); }
+        };
+    }
+
+    private static JComponent iconCircleButton(String icon, String tip, Runnable action) {
+        JComponent b = new JComponent() {
+            private boolean hover;
+            {
+                setPreferredSize(new Dimension(34, 34));
+                setToolTipText(tip);
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                    @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                    @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (SwingUtilities.isLeftMouseButton(e)) action.run();
+                    }
+                });
+            }
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, w / 2.0, hover ? Theme.SURFACE_3 : new Color(0x141824));
+                Theme.drawRound(g2, 0.5, 0.5, w - 1, h - 1, w / 2.0, hover ? Theme.BORDER : Theme.BORDER_SOFT, 1f);
+                Icons.paint(g2, icon, (w - 16) / 2.0, (h - 16) / 2.0, 16, hover ? Theme.TEXT : Theme.TEXT_2);
+                g2.dispose();
+            }
+        };
+        b.setOpaque(false);
+        return b;
+    }
+
+    /** Текстовая кнопка-ссылка с иконкой (как «✕ Остановить поиск», «✓ Выбрать все» на скринах). */
+    private static JComponent linkAction(String icon, String text, Runnable action) {
+        JComponent b = new JComponent() {
+            private boolean hover;
+            {
+                setFont(Theme.font(Font.PLAIN, 12.5f));
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                    @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                    @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (SwingUtilities.isLeftMouseButton(e)) action.run();
+                    }
+                });
+            }
+            @Override public Dimension getPreferredSize() {
+                FontMetrics fm = getFontMetrics(getFont());
+                return new Dimension(12 + 14 + 5 + fm.stringWidth(text) + 12, 32);
+            }
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                if (hover) Theme.fillRound(g2, 0, 0, w, h, 10, Theme.SURFACE_2);
+                Color fg = hover ? Theme.TEXT : Theme.TEXT_2;
+                Icons.paint(g2, icon, 8, (h - 13) / 2.0, 13, fg);
+                g2.setFont(getFont());
+                g2.setColor(fg);
+                FontMetrics fm = g2.getFontMetrics();
+                g2.drawString(text, 8 + 14 + 5, (h + fm.getAscent() - fm.getDescent()) / 2);
+                g2.dispose();
+            }
+        };
+        b.setOpaque(false);
+        return b;
     }
 
     private static boolean hasInternetUrl(MediaItem it) {
@@ -448,7 +657,26 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
         } catch (Exception e) { return false; }
     }
 
+    private String filterBrowser, filterProfile;
+
+    /** Фильтр по выбранному браузеру/профилю из левой колонки. */
+    public void setSourceFilter(String browser, String profile) {
+        this.filterBrowser = browser;
+        this.filterProfile = profile;
+        if (searchStarted) {
+            displayLimit = PAGE_SIZE;
+            render();
+        }
+    }
+
+    /** Освободить потоки загрузки превью при пересоздании вкладки. */
+    public void dispose() {
+        try { pool.shutdownNow(); } catch (Throwable ignored) {}
+    }
+
     private boolean matches(MediaItem it, String q, int filter) {
+        if (filterBrowser != null && (!filterBrowser.equals(it.browser)
+                || (filterProfile != null && !filterProfile.equals(it.profile)))) return false;
         if (filter >= 1 && filter <= 3) {
             String want = filter == 1 ? "Фото" : filter == 2 ? "Видео" : "Аудио";
             if (!want.equals(it.kind)) return false;
@@ -531,7 +759,8 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
     private void render() {
         gallery.removeAll();
         cardMap.clear();
-        String q = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
+        if (!searchStarted) return;
+        String q = searchQuery;
         int filter = filterBox.getSelectedIndex();
         if ((filter == 6 || filter == 7) && !availabilityRunning) startAvailabilityCheck();
         List<MediaItem> matched = new ArrayList<>();
@@ -541,14 +770,24 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
             matched.add(it);
             if ("Фото".equals(it.kind)) photo++; else if ("Видео".equals(it.kind)) video++; else if ("Аудио".equals(it.kind)) audio++;
         }
-        int cols = calcCols();
-        lastCols = cols;
-        gallery.setLayout(new GridLayout(0, cols, 14, 14));
         int shown = 0;
-        for (MediaItem it : matched) {
-            if (shown >= displayLimit) break;
-            gallery.add(makeCard(it));
-            shown++;
+        if (matched.isEmpty()) {
+            gallery.setLayout(new GridLayout(1, 1));
+            JLabel nothing = Theme.plain("Ничего не найдено — измените запрос или выберите другой фильтр.", 13f, Theme.MUTED);
+            nothing.setHorizontalAlignment(SwingConstants.CENTER);
+            JPanel holder = new JPanel(new GridBagLayout());
+            holder.setOpaque(false);
+            holder.add(nothing);
+            gallery.add(holder);
+        } else {
+            int cols = calcCols();
+            lastCols = cols;
+            gallery.setLayout(new GridLayout(0, cols, 14, 14));
+            for (MediaItem it : matched) {
+                if (shown >= displayLimit) break;
+                gallery.add(makeCard(it));
+                shown++;
+            }
         }
         gallery.revalidate();
         gallery.repaint();
@@ -557,13 +796,63 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                 + (remaining > 0 ? " · показано " + shown : ""));
         moreBtn.setVisible(remaining > 0);
         if (remaining > 0) moreBtn.setText("Показать ещё (" + Math.min(PAGE_SIZE, remaining) + ")");
+        if (toastPending && !matched.isEmpty()) {
+            toastPending = false;
+            showToast("Найдено файлов: " + matched.size() + " · фото " + photo + " · видео " + video + " · аудио " + audio);
+        }
         updateSelectButton();
+    }
+
+    /** Всплывающее уведомление внизу окна: «Найдено файлов: …». */
+    private void showToast(String text) {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (owner == null || !owner.isShowing()) return;
+        if (toastWindow != null) {
+            try { toastWindow.dispose(); } catch (Throwable ignored) {}
+            toastWindow = null;
+        }
+        final JWindow w = new JWindow(owner);
+        try { w.setFocusableWindowState(false); } catch (Throwable ignored) {}
+        Theme.RoundedPanel panel = new Theme.RoundedPanel(22, new Color(0x1B202E), Theme.BORDER);
+        panel.setLayout(new BorderLayout(8, 0));
+        panel.setBorder(new EmptyBorder(10, 14, 10, 16));
+        JComponent check = new JComponent() {
+            { setPreferredSize(new Dimension(20, 20)); setOpaque(false); }
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                Theme.fillRound(g2, 0, 0, 20, 20, 10, Theme.SUCCESS);
+                g2.setColor(new Color(0x082018));
+                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawLine(5, 10, 9, 14);
+                g2.drawLine(9, 14, 15, 7);
+                g2.dispose();
+            }
+        };
+        panel.add(check, BorderLayout.WEST);
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(Theme.font(Font.PLAIN, 12.5f));
+        lbl.setForeground(Theme.TEXT);
+        panel.add(lbl, BorderLayout.CENTER);
+        w.setContentPane(panel);
+        w.pack();
+        try {
+            Point loc = owner.getLocationOnScreen();
+            w.setLocation(loc.x + (owner.getWidth() - w.getWidth()) / 2, loc.y + owner.getHeight() - w.getHeight() - 84);
+            w.setVisible(true);
+            toastWindow = w;
+            javax.swing.Timer t = new javax.swing.Timer(3500, e -> {
+                w.dispose();
+                if (toastWindow == w) toastWindow = null;
+            });
+            t.setRepeats(false);
+            t.start();
+        } catch (Throwable ignored) {}
     }
 
     private void updateSelectButton() {
         boolean any = false, all = true;
         for (MediaItem it : items) {
-            if (!matches(it, searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT), filterBox.getSelectedIndex())) continue;
+            if (!matches(it, searchQuery, filterBox.getSelectedIndex())) continue;
             any = true;
             if (!it.selected) { all = false; break; }
         }
@@ -575,59 +864,61 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
     }
 
     private JComponent makeCard(MediaItem it) {
-        Theme.RoundedPanel card = new Theme.RoundedPanel(16, Theme.CARD, it.selected ? Theme.ACCENT : Theme.BORDER);
+        Theme.RoundedPanel card = new Theme.RoundedPanel(14, Theme.CARD, it.selected ? Theme.MEDIA : Theme.BORDER_SOFT);
         card.setLayout(new BorderLayout(0, 6));
         card.setBorder(new EmptyBorder(8, 8, 8, 8));
-        card.setPreferredSize(new Dimension(230, 214));
+        card.setPreferredSize(new Dimension(220, 224));
 
-        JPanel preview = new JPanel(new BorderLayout());
-        preview.setOpaque(false);
-        JLabel thumb = new JLabel("", SwingConstants.CENTER);
-        thumb.setOpaque(true);
-        thumb.setBackground(new Color(0x070B14));
-        thumb.setForeground(Theme.MUTED);
-        thumb.setPreferredSize(new Dimension(210, 112));
-        thumb.setFont(Theme.font(Font.BOLD, 13f));
-        String placeholder = "Фото".equals(it.kind) ? "🖼 Фото" : ("Видео".equals(it.kind) ? (it.direct ? "🎬 Видео" : "▶ Видео на странице") : "🎵 Аудио");
-        thumb.setText(it.direct && "Фото".equals(it.kind) ? "Загрузка…" : placeholder);
-        preview.add(thumb, BorderLayout.CENTER);
-        JLabel badge = new JLabel(" " + it.kind.toUpperCase(Locale.ROOT) + " ");
-        badge.setOpaque(true);
-        badge.setBackground("Фото".equals(it.kind) ? Theme.NEON_PINK : ("Видео".equals(it.kind) ? Theme.NEON_CYAN : Theme.NEON_LIME));
-        badge.setForeground(new Color(0x0A0B12));
-        badge.setFont(Theme.font(Font.BOLD, 10f));
-        badge.setBorder(new EmptyBorder(2, 6, 2, 6));
-        JPanel badgeWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        badgeWrap.setOpaque(false);
-        badgeWrap.add(badge);
-        preview.add(badgeWrap, BorderLayout.NORTH);
-        card.add(preview, BorderLayout.CENTER);
+        final Thumb thumb = new Thumb();
+        thumb.badge = it.kind == null ? "" : it.kind.toUpperCase(Locale.ROOT);
+        thumb.badgeColor = "Фото".equals(it.kind) ? Theme.MEDIA : ("Видео".equals(it.kind) ? Theme.CYAN : Theme.SUCCESS);
+        thumb.selected = it.selected;
+        thumb.setPreferredSize(new Dimension(204, 124));
+        card.add(thumb, BorderLayout.CENTER);
 
+        JPanel bottom = new JPanel(new BorderLayout(0, 2));
+        bottom.setOpaque(false);
+        String fileText = it.fileName == null || it.fileName.isBlank() ? it.title : it.fileName;
+        JLabel title = new JLabel(shorten(fileText, 30));
+        title.setFont(Theme.font(Font.BOLD, 12.5f));
+        title.setForeground(Theme.TEXT);
+        JLabel domain = Theme.plain(shorten(it.domain == null || it.domain.isBlank() ? "—" : it.domain, 30), 11f, Theme.MUTED);
         JPanel texts = new JPanel();
         texts.setOpaque(false);
         texts.setLayout(new BoxLayout(texts, BoxLayout.Y_AXIS));
-        JLabel title = new JLabel("<html><b>" + esc(shorten(it.title, 32)) + "</b></html>");
-        title.setFont(Theme.font(Font.BOLD, 12.5f)); title.setForeground(Theme.TEXT);
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel domain = Theme.plain(shorten(it.domain.isEmpty() ? "—" : it.domain, 30)
-                + (it.fromCookie ? " · cookie" : it.fromDownload ? " · загрузка" : it.fromCache ? " · кэш" : " · история"), 11.5f, Theme.MUTED);
         domain.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel source = Theme.plain(shorten(it.browser + " / " + it.profile, 34), 10.5f, new Color(0x6F86A8));
-        source.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel dateLbl = Theme.plain(it.dateText == null || it.dateText.isEmpty() ? "дата: —" : "дата: " + it.dateText, 10.5f, new Color(0x6F86A8));
-        dateLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
-        texts.add(title); texts.add(domain); texts.add(source); texts.add(dateLbl);
-        card.add(texts, BorderLayout.SOUTH);
+        texts.add(title);
+        texts.add(Box.createVerticalStrut(1));
+        texts.add(domain);
+        bottom.add(texts, BorderLayout.NORTH);
 
-        card.setToolTipText("Двойной клик — " + ("Фото".equals(it.kind) ? "открыть изображение" :
-                ("Видео".equals(it.kind) || "Аудио".equals(it.kind) ? "запустить воспроизведение" : "открыть"))
-                + ". Клик — выбрать, Ctrl+клик — добавить/убрать из выбора, протяжка мышью — выделить несколько. Правая кнопка — меню.");
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        actions.setOpaque(false);
+        if (it.url != null && !it.url.isBlank()) {
+            actions.add(new MiniIconButton("link", "Копировать ссылку", false, () -> {
+                Theme.copyText(it.url);
+                statusLabel.setText("Ссылка скопирована: " + shorten(it.url, 70));
+            }));
+        }
+        actions.add(new MiniIconButton("external", "Открыть", false, () -> openMedia(it)));
+        actions.add(new MiniIconButton("download", "Скачать в папку сохранения", true, () -> downloadOne(it)));
+        bottom.add(actions, BorderLayout.SOUTH);
+        card.add(bottom, BorderLayout.SOUTH);
+
+        String tt = "<html><b>" + esc(shorten(fileText, 70)) + "</b><br>"
+                + "<span style='color:#9AA4BC;font-size:10px'>" + esc(shorten(it.url, 115)) + "</span><br><br>"
+                + "Двойной клик — " + ("Фото".equals(it.kind) ? "открыть изображение" : "запустить воспроизведение")
+                + " в окне просмотра. Клик — отметить.<br>"
+                + "Перетащите на папку справа, чтобы скачать в неё.</html>";
+        card.setToolTipText(tt);
         cardMap.put(it, card);
         java.awt.event.MouseAdapter mouse = new java.awt.event.MouseAdapter() {
             @Override public void mousePressed(java.awt.event.MouseEvent e) {
                 if (!SwingUtilities.isLeftMouseButton(e)) return;
                 dragSelecting = true;
                 dragMoved = false;
+                dragExportStarted = false;
                 suppressNextClick = false;
                 dragAdditive = e.isControlDown();
                 dragStartGallery = SwingUtilities.convertPoint(card, e.getPoint(), gallery);
@@ -635,6 +926,35 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                 if (dragAdditive) for (MediaItem x : items) if (x.selected) dragBaseSelection.add(x);
             }
             @Override public void mouseDragged(java.awt.event.MouseEvent e) {
+                if (dragExportStarted) return;
+                if (dragSelecting && (e.getX() < -24 || e.getX() > card.getWidth() + 24
+                        || e.getY() < -24 || e.getY() > card.getHeight() + 24)) {
+                    dragExportStarted = true;
+                    dragSelecting = false;
+                    suppressNextClick = true;
+                    dragStartGallery = null;
+                    TransferHandler th = new TransferHandler() {
+                        @Override public int getSourceActions(JComponent c) { return COPY; }
+                        @Override protected java.awt.datatransfer.Transferable createTransferable(JComponent c) {
+                            return new SaveFolderPanel.PayloadTransferable(dir -> {
+                                final Path targetDir = dir;
+                                Thread t = new Thread(() -> {
+                                    try {
+                                        Path f = saveItemTo(it, targetDir);
+                                        SwingUtilities.invokeLater(() -> statusLabel.setText("Сохранено: " + f.getFileName() + " → " + targetDir.getFileName()));
+                                    } catch (Throwable ex) {
+                                        SwingUtilities.invokeLater(() -> statusLabel.setText("Не удалось сохранить: " + ex.getMessage()));
+                                    }
+                                }, "pc-care-media-drop");
+                                t.setDaemon(true);
+                                t.start();
+                            });
+                        }
+                    };
+                    card.setTransferHandler(th);
+                    th.exportAsDrag(card, e, TransferHandler.COPY);
+                    return;
+                }
                 if (!dragSelecting || dragStartGallery == null) return;
                 Point p = SwingUtilities.convertPoint((Component) e.getSource(), e.getPoint(), gallery);
                 if (!dragMoved && dragStartGallery.distance(p) < 4) return;
@@ -649,7 +969,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                     boolean want = touched || (dragAdditive && dragBaseSelection.contains(x));
                     if (x.selected != want) {
                         x.selected = want;
-                        c.setBorderColor(want ? Theme.ACCENT : Theme.BORDER);
+                        c.setBorderColor(want ? Theme.MEDIA : Theme.BORDER_SOFT);
                         c.repaint();
                     }
                 }
@@ -692,42 +1012,175 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
             boolean slowCacheThumb = it.fromCache && (src.toLowerCase(Locale.ROOT).endsWith(".avif")
                     || src.toLowerCase(Locale.ROOT).endsWith(".svg"));
             if (src.isEmpty()) {
-                thumb.setIcon(null);
-                thumb.setText("🖼 Файл не найден");
+                thumb.setMessage("Файл не найден");
             } else if (slowCacheThumb) {
-                // WebP/AVIF из кэша не декодируем в миниатюру (ImageIO их не читает, Edge на сотни карточек звать нельзя).
                 String ext = it.fileName != null && it.fileName.contains(".")
                         ? it.fileName.substring(it.fileName.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) : "ФОТО";
-                thumb.setIcon(null);
-                thumb.setText("🖼 " + ext + " — двойной клик");
+                thumb.setMessage(ext + " · двойной клик");
             } else {
                 ImageIcon cached = thumbCache.get(src);
-                if (cached != null) { thumb.setIcon(cached); thumb.setText(""); }
+                if (cached != null) thumb.setImage(cached);
                 else {
-                    thumb.setText("Загрузка…");
+                    thumb.setMessage("загружаю превью…");
                     pool.submit(() -> {
                         BufferedImage img = loadImage(src, 190, 110);
                         if (img == null) {
-                            SwingUtilities.invokeLater(() -> { if (thumb.isDisplayable()) { thumb.setIcon(null); thumb.setText("🖼 Фото (открыть)"); } });
+                            SwingUtilities.invokeLater(() -> { if (thumb.isDisplayable()) thumb.setMessage("нет превью"); });
                         } else {
                             ImageIcon ic = new ImageIcon(img);
                             thumbCache.put(src, ic);
                             SwingUtilities.invokeLater(() -> {
-                                if (thumb.isDisplayable()) { thumb.setIcon(ic); thumb.setText(""); }
+                                if (thumb.isDisplayable()) thumb.setImage(ic);
                             });
                         }
                     });
                 }
             }
-        } else if (!it.direct) {
-            thumb.setText(placeholder);
+        } else {
+            thumb.setMessage(it.direct ? "загружаю превью…" : "нет превью");
         }
         return card;
     }
 
+    /** Превью карточки: скруглённое изображение или заглушка с бейджем «ФОТО» и кружком выбора. */
+    private static final class Thumb extends JComponent {
+        ImageIcon image;
+        String badge = "";
+        String message = "";
+        Color badgeColor = Theme.MEDIA;
+        boolean selected;
+
+        void setImage(ImageIcon ic) { image = ic; message = ""; repaint(); }
+        void setMessage(String m) { message = m == null ? "" : m; image = null; repaint(); }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = Theme.prep(g0);
+            int w = getWidth(), h = getHeight();
+            Theme.fillRound(g, 0, 0, w, h, 10, new Color(0x1A1528));
+            Shape old = g.getClip();
+            g.setClip(new java.awt.geom.RoundRectangle2D.Double(0, 0, w, h, 20, 20));
+            if (image != null && image.getIconWidth() > 0 && image.getIconHeight() > 0) {
+                double sc = Math.max((double) w / image.getIconWidth(), (double) h / image.getIconHeight());
+                int dw = (int) Math.ceil(image.getIconWidth() * sc), dh = (int) Math.ceil(image.getIconHeight() * sc);
+                g.drawImage(image.getImage(), (w - dw) / 2, (h - dh) / 2, dw, dh, null);
+            } else {
+                g.setClip(old);
+                double ic = 32;
+                Icons.paint(g, "image", (w - ic) / 2.0, h / 2.0 - ic - 2, ic, new Color(0xB4487E));
+                g.setFont(Theme.font(Font.PLAIN, 11f));
+                g.setColor(Theme.MUTED);
+                FontMetrics fm = g.getFontMetrics();
+                String msg = message.isEmpty() ? "нет превью" : message;
+                g.drawString(msg, (w - fm.stringWidth(msg)) / 2, h / 2 + fm.getAscent() + 2);
+            }
+            g.setClip(old);
+            // Бейдж типа (ФОТО / ВИДЕО / АУДИО) в левом верхнем углу
+            if (badge != null && !badge.isEmpty()) {
+                g.setFont(Theme.font(Font.BOLD, 9.5f));
+                FontMetrics fm = g.getFontMetrics();
+                int bw = fm.stringWidth(badge) + 16, bh = 18;
+                Theme.fillRound(g, 8, 8, bw, bh, 9, Theme.alpha(Theme.BG, 215));
+                Theme.drawRound(g, 8.5, 8.5, bw - 1, bh - 1, 8.5, Theme.alpha(badgeColor, 200), 1f);
+                g.setColor(badgeColor);
+                g.drawString(badge, 8 + 8, 8 + (bh + fm.getAscent() - fm.getDescent()) / 2);
+            }
+            // Кружок выбора в правом верхнем углу
+            int cx = w - 8 - 18, cy = 8;
+            if (selected) {
+                Theme.fillRound(g, cx, cy, 18, 18, 9, Theme.MEDIA);
+                g.setColor(Color.WHITE);
+                g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(cx + 4, cy + 9, cx + 8, cy + 13);
+                g.drawLine(cx + 8, cy + 13, cx + 14, cy + 6);
+            } else {
+                Theme.fillRound(g, cx, cy, 18, 18, 9, Theme.alpha(Theme.BG, 170));
+                Theme.drawRound(g, cx + 0.5, cy + 0.5, 17, 17, 8.5, Theme.alpha(Color.WHITE, 140), 1.2f);
+            }
+            g.dispose();
+        }
+    }
+
+    /** Маленькая кнопка-иконка внизу карточки (ссылка, открыть, скачать). */
+    private final class MiniIconButton extends JComponent {
+        private final String icon;
+        private final boolean accent;
+        private final Runnable action;
+        private boolean hover;
+        private final java.awt.event.MouseAdapter ma;
+
+        MiniIconButton(String icon, String tip, boolean accent, Runnable action) {
+            this.icon = icon;
+            this.accent = accent;
+            this.action = action;
+            setOpaque(false);
+            setPreferredSize(new Dimension(26, 26));
+            setToolTipText(tip);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            ma = new java.awt.event.MouseAdapter() {
+                @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e)) MiniIconButton.this.action.run();
+                }
+            };
+            addMouseListener(ma);
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = Theme.prep(g);
+            int w = getWidth(), h = getHeight();
+            if (accent) {
+                Theme.fillRound(g2, 2, 2, w - 4, h - 4, (w - 4) / 2.0, hover ? Theme.lighten(Theme.SUCCESS, 0.12) : Theme.SUCCESS);
+                Icons.paint(g2, icon, (w - 13) / 2.0, (h - 13) / 2.0, 13, new Color(0x082018));
+            } else {
+                if (hover) Theme.fillRound(g2, 2, 2, w - 4, h - 4, 8, Theme.SURFACE_3);
+                Icons.paint(g2, icon, (w - 14) / 2.0, (h - 14) / 2.0, 14, hover ? Theme.TEXT : Theme.TEXT_2);
+            }
+            g2.dispose();
+        }
+    }
+
+    /** Скачать одну карточку в указанную папку (без диалога). */
+    private Path saveItemTo(MediaItem it, Path dir) throws Exception {
+        Files.createDirectories(dir);
+        if (!it.direct) {
+            String base = safeName(it.fileName == null || it.fileName.isBlank() ? it.title : it.fileName);
+            Path file = ExportFolders.unique(dir, base + ".url");
+            Files.writeString(file, "[InternetShortcut]\r\nURL=" + (it.url == null ? "" : it.url) + "\r\n", java.nio.charset.StandardCharsets.UTF_8);
+            return file;
+        }
+        Path target = ExportFolders.unique(dir, safeName(it.fileName == null || it.fileName.isBlank() ? "media" : it.fileName));
+        if ((it.fromDownload || it.fromCache) && it.localPath != null && !it.localPath.isBlank()
+                && Files.isRegularFile(Path.of(it.localPath))) {
+            Files.copy(Path.of(it.localPath), target, StandardCopyOption.REPLACE_EXISTING);
+        } else if (it.url != null && !it.url.isBlank()) {
+            downloadToFile(it.url, target);
+        } else {
+            throw new IllegalStateException("нет источника файла");
+        }
+        long size = 0; try { size = Files.size(target); } catch (Exception ignored) {}
+        MediaDownloadLog.add("Скачано", target.getFileName().toString(), size, it.browser, it.profile, it.domain, it.fromCookie, "карточка медиа → папка сохранения");
+        return target;
+    }
+
+    private void downloadOne(MediaItem it) {
+        final Path dir = ExportFolders.active();
+        statusLabel.setText("Скачивание: " + shorten(it.fileName, 50) + " → " + dir.getFileName() + "…");
+        Thread t = new Thread(() -> {
+            try {
+                Path f = saveItemTo(it, dir);
+                SwingUtilities.invokeLater(() -> statusLabel.setText("Сохранено: " + f.getFileName() + " → " + dir.getFileName()));
+            } catch (Throwable ex) {
+                SwingUtilities.invokeLater(() -> statusLabel.setText("Не удалось скачать: " + ex.getMessage()));
+            }
+        }, "pc-care-media-download-one");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void toggleSelected(MediaItem it, Theme.RoundedPanel card) {
         it.selected = !it.selected;
-        card.setBorderColor(it.selected ? Theme.ACCENT : Theme.BORDER);
+            card.setBorderColor(it.selected ? Theme.MEDIA : Theme.BORDER_SOFT);
         card.repaint();
         updateSelectButton();
     }
@@ -738,11 +1191,11 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
             if (x.selected) {
                 x.selected = false;
                 Theme.RoundedPanel c = cardMap.get(x);
-                if (c != null) { c.setBorderColor(Theme.BORDER); c.repaint(); }
+                if (c != null) { c.setBorderColor(Theme.BORDER_SOFT); c.repaint(); }
             }
         }
         it.selected = !it.selected;
-        card.setBorderColor(it.selected ? Theme.ACCENT : Theme.BORDER);
+            card.setBorderColor(it.selected ? Theme.MEDIA : Theme.BORDER_SOFT);
         card.repaint();
         updateSelectButton();
     }
@@ -751,7 +1204,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
         for (MediaItem x : items) {
             x.selected = (x == it);
             Theme.RoundedPanel c = cardMap.get(x);
-            if (c != null) { c.setBorderColor(x.selected ? Theme.ACCENT : Theme.BORDER); c.repaint(); }
+            if (c != null) { c.setBorderColor(x.selected ? Theme.MEDIA : Theme.BORDER_SOFT); c.repaint(); }
         }
         updateSelectButton();
     }
@@ -785,7 +1238,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
         if (it.selected) pm.add(Theme.item("Снять выделение", () -> {
             it.selected = false;
             Theme.RoundedPanel c = cardMap.get(it);
-            if (c != null) { c.setBorderColor(Theme.BORDER); c.repaint(); }
+            if (c != null) { c.setBorderColor(Theme.BORDER_SOFT); c.repaint(); }
             updateSelectButton();
         }));
         pm.show(invoker, x, y);
@@ -801,7 +1254,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
     }
 
     private void toggleSelectAll() {
-        String q = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
+        String q = searchQuery;
         int filter = filterBox.getSelectedIndex();
         boolean all = true; boolean any = false;
         for (MediaItem it : items) {
@@ -832,14 +1285,22 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                         pool.submit(() -> {
                             BufferedImage img = loadImageBytes(fileUrl);
                             SwingUtilities.invokeLater(() -> {
-                                if (img != null) { statusLabel.setText("Изображение открыто: " + shorten(it.fileName, 50)); showImageViewer(it, img); }
+                                if (img != null) { statusLabel.setText("Изображение открыто: " + shorten(it.fileName, 50)); MediaPreview.show(MediaGalleryDialog.this, it, img, dl -> downloadOne(dl)); }
                                 else openLocalFile(local, it);
                             });
                         });
                     } else {
                         statusLabel.setText("Открытие файла: " + shorten(it.fileName, 50));
                         try { MediaDownloadLog.add("Проигрывание", it.fileName, Files.size(local), it.browser, it.profile, it.domain, false, it.fromCache ? "локальный файл (кэш)" : "локальный файл загрузки"); } catch (Exception ignored) {}
-                        openLocalFile(local, it);
+                        FxPlayer.open(this, local.toUri().toString(), it.fileName, !"Аудио".equals(it.kind), () -> {
+                            try {
+                                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) Desktop.getDesktop().open(local.toFile());
+                                else openInBrowser(it.url);
+                            } catch (Exception ex) {
+                                MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "открытие проигрывателя: " + ex.getMessage());
+                                statusLabel.setText("Не удалось открыть медиа: " + ex.getMessage());
+                            }
+                        });
                     }
                     return;
                 }
@@ -862,7 +1323,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
             pool.submit(() -> {
                 BufferedImage img = loadImageBytes(src);
                 SwingUtilities.invokeLater(() -> {
-                    if (img != null) { statusLabel.setText("Изображение открыто: " + shorten(it.fileName, 50)); showImageViewer(it, img); }
+                    if (img != null) { statusLabel.setText("Изображение открыто: " + shorten(it.fileName, 50)); MediaPreview.show(MediaGalleryDialog.this, it, img, dl -> downloadOne(dl)); }
                     else {
                         String low = it.url == null ? "" : it.url.toLowerCase(Locale.ROOT);
                         boolean deadSource = low.startsWith("blob:") || low.startsWith("http://127.0.0.1") || low.startsWith("http://localhost");
@@ -889,16 +1350,18 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                 final long shownSize = size;
                 SwingUtilities.invokeLater(() -> {
                     statusLabel.setText("Открываю: " + shorten(f.getFileName().toString(), 50) + (shownSize > 0 ? " · " + Utils.bytes(shownSize) : ""));
-                    try {
-                        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-                            Desktop.getDesktop().open(f.toFile());
-                        } else {
-                            openInBrowser(it.url);
+                    FxPlayer.open(this, f.toUri().toString(), it.fileName, !"Аудио".equals(it.kind), () -> {
+                        try {
+                            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                                Desktop.getDesktop().open(f.toFile());
+                            } else {
+                                openInBrowser(it.url);
+                            }
+                        } catch (Exception ex) {
+                            MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "открытие проигрывателя: " + ex.getMessage());
+                            statusLabel.setText("Не удалось открыть медиа: " + ex.getMessage());
                         }
-                    } catch (Exception ex) {
-                        MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "открытие проигрывателя: " + ex.getMessage());
-                        statusLabel.setText("Не удалось открыть медиа: " + ex.getMessage());
-                    }
+                    });
                 });
             } catch (Throwable ex) {
                 MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "проигрывание: " + ex.getMessage());
@@ -930,77 +1393,12 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
         }
     }
 
-    private void showImageViewer(MediaItem it, BufferedImage img) {
-        Window ownerWin = SwingUtilities.getWindowAncestor(this);
-        JDialog dlg = new JDialog(ownerWin instanceof Frame ? (Frame) ownerWin : null, "Просмотр: " + shorten(it.fileName, 60), true);
-        dlg.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        JPanel root = new JPanel(new BorderLayout(0, 10));
-        root.setBackground(Theme.BG);
-        root.setBorder(new EmptyBorder(14, 16, 12, 16));
-        double scale = Math.min(1.0, Math.min(980.0 / img.getWidth(), 660.0 / img.getHeight()));
-        ImageIcon shown;
-        if (scale < 1.0) {
-            int w = Math.max(1, (int) Math.round(img.getWidth() * scale));
-            int h = Math.max(1, (int) Math.round(img.getHeight() * scale));
-            BufferedImage scaled = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g = scaled.createGraphics();
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.drawImage(img, 0, 0, w, h, null);
-            g.dispose();
-            shown = new ImageIcon(scaled);
-        } else shown = new ImageIcon(img);
-        JLabel pic = new JLabel(shown);
-        JScrollPane sp = new JScrollPane(pic);
-        sp.setBorder(null); sp.setOpaque(false); sp.getViewport().setOpaque(false);
-        root.add(sp, BorderLayout.CENTER);
-        JPanel foot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        foot.setOpaque(false);
-        Theme.PillButton save = new Theme.PillButton("Сохранить…", Theme.ACCENT_DARK, Color.WHITE);
-        save.addActionListener(e -> saveImage(img, it));
-        Theme.PillButton close = new Theme.PillButton("Закрыть", new Color(0x2A3A57), Theme.TEXT);
-        close.addActionListener(e -> dlg.dispose());
-        foot.add(save); foot.add(close);
-        root.add(foot, BorderLayout.SOUTH);
-        dlg.setContentPane(root);
-        dlg.pack();
-        dlg.setSize(Math.min(1100, dlg.getWidth()), Math.min(780, dlg.getHeight()));
-        dlg.setLocationRelativeTo(this);
-        dlg.setVisible(true);
-    }
-
-    private void saveImage(BufferedImage img, MediaItem it) {
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("Сохранить изображение");
-        fc.setSelectedFile(new File(safeName(it.fileName)));
-        if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        File out = fc.getSelectedFile();
-        String low = out.getName().toLowerCase(Locale.ROOT);
-        String fmt = low.endsWith(".jpg") || low.endsWith(".jpeg") ? "jpg" : "png";
-        if (!low.contains(".")) out = new File(out.getParentFile(), out.getName() + "." + fmt);
-        try {
-            if (ImageIO.write(img, fmt, out)) {
-                statusLabel.setText("Сохранено: " + out.getAbsolutePath());
-                MediaDownloadLog.add("Скачано", out.getName(), out.length(), it.browser, it.profile, it.domain, it.fromCookie, "сохранение изображения");
-            } else {
-                statusLabel.setText("Не удалось сохранить изображение.");
-                MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "не удалось записать изображение");
-            }
-        } catch (Exception e) {
-            MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, "сохранение: " + e.getMessage());
-            JOptionPane.showMessageDialog(this, "Не удалось сохранить: " + e.getMessage(), "Ошибка", JOptionPane.ERROR_MESSAGE);
-        }
-    }
-
     private void downloadSelected() {
         List<MediaItem> chosen = selectedItems();
         if (chosen.isEmpty()) { statusLabel.setText("Отметьте карточки для скачивания."); return; }
-        JFileChooser fc = new JFileChooser();
-        fc.setDialogTitle("Куда сохранить выбранные медиа");
-        fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        File dir = fc.getSelectedFile();
-        if (dir == null || !dir.isDirectory()) { statusLabel.setText("Папка не выбрана."); return; }
-        statusLabel.setText("Скачивание выбранных: " + chosen.size() + "…");
+        final Path dir = ExportFolders.active();
+        final int total = chosen.size();
+        statusLabel.setText("Скачивание выбранных: " + total + " → " + dir.getFileName() + "…");
         Thread t = new Thread(() -> {
             int ok = 0, fail = 0, skip = 0;
             for (MediaItem it : chosen) {
@@ -1010,7 +1408,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                     continue;
                 }
                 try {
-                    Path target = uniqueTarget(dir.toPath(), safeName(it.fileName));
+                    Path target = uniqueTarget(dir, safeName(it.fileName));
                     if ((it.fromDownload || it.fromCache) && it.localPath != null && !it.localPath.isBlank() && Files.isRegularFile(Path.of(it.localPath))) {
                         Files.copy(Path.of(it.localPath), target, StandardCopyOption.REPLACE_EXISTING);
                     } else {
@@ -1020,7 +1418,7 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
                     MediaDownloadLog.add("Скачано", target.getFileName().toString(), size, it.browser, it.profile, it.domain, it.fromCookie, "");
                     ok++;
                     final int done = ok + fail + skip;
-                    SwingUtilities.invokeLater(() -> statusLabel.setText("Скачано " + done + " из " + chosen.size() + "…"));
+                    SwingUtilities.invokeLater(() -> statusLabel.setText("Скачано " + done + " из " + total + "…"));
                 } catch (Throwable ex) {
                     fail++;
                     MediaDownloadLog.add("Ошибка", it.fileName, 0, it.browser, it.profile, it.domain, it.fromCookie, String.valueOf(ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage()));
@@ -1028,10 +1426,10 @@ public final class MediaGalleryDialog extends JPanel implements Screen {
             }
             final int fOk = ok, fFail = fail, fSkip = skip;
             SwingUtilities.invokeLater(() -> {
-                statusLabel.setText("Готово: скачано " + fOk + ", ошибок " + fFail + (fSkip > 0 ? ", пропущено страниц " + fSkip : ""));
+                statusLabel.setText("Готово: скачано " + fOk + " → " + dir.getFileName() + ", ошибок " + fFail + (fSkip > 0 ? ", пропущено страниц " + fSkip : ""));
                 Theme.info(this, "Скачивание медиа", "Скачано файлов: <b>" + fOk + "</b><br>Ошибок: <b>" + fFail + "</b>"
                         + (fSkip > 0 ? "<br>Пропущено записей-страниц (не прямые файлы): <b>" + fSkip + "</b>" : "")
-                        + "<br><br>Папка: <span style='font-family:Consolas;font-size:11px'>" + esc(dir.getAbsolutePath()) + "</span>");
+                        + "<br><br>Папка: <span style='font-family:Consolas;font-size:11px'>" + esc(dir.toString()) + "</span>");
             });
         }, "pc-care-media-download");
         t.setDaemon(true);

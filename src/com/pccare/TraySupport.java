@@ -45,6 +45,20 @@ public final class TraySupport {
     private static volatile String dangerReason = "";
     private static int busyCount = 0;
     private static String busyReason = "";
+
+    /** Слушатель фоновых операций: нижняя строка состояния и полоса прогресса. */
+    public interface BusyListener { void busyChanged(boolean busy, String reason, int count); }
+    private static final java.util.List<BusyListener> BUSY_LISTENERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addBusyListener(BusyListener l) {
+        if (l != null) BUSY_LISTENERS.add(l);
+    }
+
+    private static void fireBusy(boolean busy, String reason, int count) {
+        for (BusyListener l : BUSY_LISTENERS) {
+            try { l.busyChanged(busy, reason, count); } catch (Throwable ignored) {}
+        }
+    }
     private static final Object LOCK = new Object();
 
     public static boolean isAvailable() {
@@ -142,12 +156,15 @@ public final class TraySupport {
     /** Начало фоновой работы: цвет и скорость ока меняются под действие. */
     public static void beginBusy(String reason) {
         final String r;
+        final int c;
         synchronized (LOCK) {
             busyCount++;
             if (reason != null && !reason.isBlank()) busyReason = reason;
             r = busyReason;
+            c = busyCount;
         }
         SwingUtilities.invokeLater(() -> {
+            fireBusy(true, r, c);
             if (doneTimer != null) { doneTimer.stop(); doneTimer = null; }
             if (dangerTimer != null) { dangerTimer.stop(); dangerTimer = null; }
             doneShowing = false;
@@ -162,6 +179,7 @@ public final class TraySupport {
     public static void endBusy() {
         final boolean stop;
         final String r;
+        final int c;
         synchronized (LOCK) {
             if (busyCount > 0) busyCount--;
             if (busyCount == 0) {
@@ -171,8 +189,10 @@ public final class TraySupport {
                 stop = false;
             }
             r = busyReason;
+            c = busyCount;
         }
         SwingUtilities.invokeLater(() -> {
+            fireBusy(c > 0, r, c);
             if (!dangerReason.isBlank()) {
                 // Пока показывается опасность, не перебиваем её зелёным «нормально»
                 updateTooltip();

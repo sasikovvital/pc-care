@@ -2,10 +2,15 @@ package com.pccare;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.MouseEvent;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -16,173 +21,938 @@ import java.util.Set;
 
 /** Раздел «Куки браузера»: просмотр cookies всех браузеров, медиа-поиск, проверка и удаление. */
 @SuppressWarnings("serial")
-public final class CookiesPanel extends Page implements Screen {
+public final class CookiesPanel extends JPanel implements Screen, Searchable {
+    private String searchQuery = "";
+
+    @Override
+    public void setSearchQuery(String query) {
+        searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        renderList();
+        if ("history".equals(currentTab) && fullHistoryPanel != null) fullHistoryPanel.setSearchQuery(query);
+        if ("media".equals(currentTab) && mediaPanel != null) mediaPanel.setSearchQuery(query);
+    }
     private static final int MAX_VISIBLE = 200;
-    private final Theme.RoundedPanel listCard = Theme.listCard();
-    private final JTextField searchField = new JTextField();
-    private final JComboBox<String> filterBox = new JComboBox<>(new String[]{
-            "Все куки", "Медиа: история и куки", "Видео", "Аудио", "Фото", "Подозрительные",
-            "Без зашифрованных", "Только зашифрованные", "Только нерасшифрованные"});
+    private static final int COOKIE_PAGE = 120;
+    private static final DateTimeFormatter EXPIRY_FMT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+    private final JPanel cookieList = new JPanel();
+    private final Theme.PillButton moreBtn = new Theme.PillButton("Показать ещё", new Color(0x2A3A57), Theme.TEXT);
+    private final Map<BrowserCookies.Cookie, CookieRow> rowMap = new LinkedHashMap<>();
+    private final JLabel banner1Text = new JLabel();
+    private final JLabel banner2Text = new JLabel();
+    private JComponent banner1, banner2;
+    private int cookieLimit = COOKIE_PAGE;
+    private final BrowserSidebar browserSidebar = new BrowserSidebar();
+    private final SaveFolderPanel saveFolder = new SaveFolderPanel();
+    private final JLabel headerStat = Theme.plain("", 11.5f, Theme.MUTED);
+    private MediaGalleryDialog mediaPanel;
+    private ArchiveTabPanel archivePanel;
+    private String filterBrowser = null, filterProfile = null;
+    private final Map<Integer, Chip> filterChips = new LinkedHashMap<>();
+    private int filterIndex = 0;
     private final JLabel status = Theme.plain("", 12.5f, Theme.MUTED);
     private final JLabel selectedLabel = Theme.plain("", 12.5f, Theme.MUTED);
     private final JProgressBar scanBar = new JProgressBar(0, 100);
     private BrowserHistoryPanel fullHistoryPanel;
     private final JTextArea out = Theme.outputArea(7);
     private final Theme.PillButton refreshBtn = new Theme.PillButton("Обновить", Theme.ACCENT_DARK, Color.WHITE, new Theme.EmojiIcon("🔄", 14));
-    private final Theme.PillButton showAllBtn = new Theme.PillButton("Показать все", new Color(0x2A3A57), Theme.TEXT);
+    private final Theme.PillButton maskBtn = new Theme.PillButton("Скрыть значения", new Color(0x2A3A57), Theme.TEXT, new Theme.EmojiIcon("👁", 14));
+    private final Theme.PillButton exportBtn = new Theme.PillButton("Экспорт", new Color(0x2A3A57), Theme.TEXT, new Theme.EmojiIcon("📤", 14));
+    private final Theme.PillButton showAllBtn = new Theme.PillButton("Сбросить фильтры", new Color(0x2A3A57), Theme.TEXT);
     private final Theme.PillButton mediaBtn = new Theme.PillButton("Медиа-галерея", new Color(0x4C1D95), Color.WHITE, new Theme.EmojiIcon("🖼", 14));
     private final Theme.PillButton avBtn = new Theme.PillButton("Проверить антивирусом", new Color(0x2A3A57), Theme.TEXT, new Theme.EmojiIcon("🛡", 14));
     private final Theme.PillButton removeBtn = new Theme.PillButton("Удалить выбранные", Theme.DANGER_DARK, Color.WHITE);
     private final Theme.PillButton removeAllBtn = new Theme.PillButton("Удалить все куки", Theme.DANGER_DARK, Color.WHITE);
+    private final Theme.PillButton copyValBtn = new Theme.PillButton("Копировать значение", Theme.ACCENT_DARK, Color.WHITE, new Theme.EmojiIcon("📋", 13));
+    private final Theme.PillButton copyPairBtn = new Theme.PillButton("name=value", new Color(0x2A3A57), Theme.TEXT, new Theme.EmojiIcon("🔗", 13));
+    private final Theme.PillButton saveBtn = new Theme.PillButton("Сохранить", Theme.SUCCESS_DARK, Color.WHITE, new Theme.EmojiIcon("💾", 13));
+    private final JLabel detailName = new JLabel("Выберите cookie в списке");
+    private final JLabel detailMeta = Theme.plain("Детали выбранной записи появятся здесь", 12f, Theme.MUTED);
+    private final JTextArea detailValue = new JTextArea();
+    private BrowserCookies.Cookie detailCookie;
+    private boolean maskValues = false;
 
     private final List<BrowserCookies.Cookie> cookies = new ArrayList<>();
+    /** Медиа-записи истории (для галереи «Медиа» и списка загрузок). */
     private final List<BrowserCookies.HistoryItem> history = new ArrayList<>();
+    /** Полная история всех браузеров (для сайдбара и счётчиков — как в CookieVault). */
+    private final List<BrowserCookies.HistoryItem> fullHistory = new ArrayList<>();
     private final Map<BrowserCookies.Cookie, JCheckBox> checks = new LinkedHashMap<>();
     private final Set<BrowserCookies.Cookie> selected = new LinkedHashSet<>();
     private final JPanel contentHost = new JPanel(new BorderLayout());
+    private JPanel centerColumn;
     private final JPanel cookiesContent = new JPanel();
-    private final JPanel tabsRow = new JPanel(new GridLayout(2, 3, 8, 6));
-    private final Map<String, Theme.SideButton> innerTabs = new LinkedHashMap<>();
+    private final PillTabs innerTabs = new PillTabs(this::showInnerTab).compact();
     private String currentTab = "cookies";
     private boolean loaded = false, busy = false;
 
     public CookiesPanel() {
-        addL(Theme.screenHeader("🍪", "Куки браузера",
-                "Просмотр cookies и локальной истории Chrome, Edge, Яндекс Браузера, Opera, Brave, Vivaldi, Chromium и Firefox. "
-                        + "Поиск медиа (аудио/фото/видео) идёт только по локальным историям и cookies — без разбора и проверки ссылок. "
-                        + "Проверка антивирусом, удаление отдельных или всех cookies."));
-        gap(16);
-        addL(Theme.tip("Куки могут содержать данные входа на сайты — не копируйте их посторонним. "
-                + "Медиа-поиск читает только локальные базы истории и cookies: ссылки не извлекаются из cookies, не открываются и не проверяются в интернете. "
-                        + "Расшифровка работает для Chromium v10/v11 (DPAPI + AES-GCM); cookies v20 (App-Bound) защищены системной службой браузера и сторонними программами не расшифровываются — показываются как защищённые (без обхода защиты браузера). "
-                        + "Базы читаются напрямую в режиме только чтения, без копирования в temp. "
-                        + "Перед удалением закройте браузер — PC Care сделает резервную копию cookie-базы в data\\backups."));
-        gap(14);
+        super(new BorderLayout(14, 0));
+        setOpaque(false);
+        setBorder(new EmptyBorder(14, 16, 8, 16));
 
-        tabsRow.setOpaque(false);
-        tabsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        addInnerTab("cookies", "🍪", "Куки");
-        addInnerTab("photo", "🖼", "Фото");
-        addInnerTab("audio", "🎵", "Аудио");
-        addInnerTab("video", "🎬", "Видео");
-        addInnerTab("downloads", "📥", "История загрузок");
-        addInnerTab("history", "🕘", "Вся история");
-        tabsRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, tabsRow.getPreferredSize().height));
-        addL(tabsRow);
-        gap(10);
-
-        Theme.RoundedPanel settingsCard = new Theme.RoundedPanel(14, Theme.CARD);
-        settingsCard.setLayout(new BoxLayout(settingsCard, BoxLayout.Y_AXIS));
-        settingsCard.setBorder(new EmptyBorder(14, 16, 14, 16));
-        settingsCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        filterRow.setOpaque(false);
-        filterRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        filterRow.add(Theme.plain("Поиск:", 13f, Theme.MUTED));
-        makeField(searchField, 300);
-        searchField.setToolTipText("Поиск по домену, имени, пути, значению cookie, браузеру или заголовку истории");
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { renderList(); }
-            @Override public void removeUpdate(DocumentEvent e) { renderList(); }
-            @Override public void changedUpdate(DocumentEvent e) { renderList(); }
+        browserSidebar.setListener(src -> {
+            filterBrowser = src == null ? null : src.browser;
+            filterProfile = src == null ? null : src.profile;
+            applySourceFilter();
         });
-        filterRow.add(searchField);
-        filterRow.add(Theme.plain("Фильтр:", 13f, Theme.MUTED));
-        styleCombo(filterBox);
-        filterBox.setSelectedIndex(0);
-        filterBox.addActionListener(e -> renderList());
-        filterRow.add(filterBox);
-        settingsCard.add(filterRow);
+        browserSidebar.setOnAddSource(this::refresh);
+        add(browserSidebar, BorderLayout.WEST);
 
-        settingsCard.add(Box.createVerticalStrut(10));
-        refreshBtn.addActionListener(e -> refresh());
-        showAllBtn.addActionListener(e -> { searchField.setText(""); filterBox.setSelectedIndex(0); renderList(); });
-        mediaBtn.addActionListener(e -> openMediaGallery());
-        avBtn.addActionListener(e -> runAntivirus());
-        removeBtn.addActionListener(e -> removeSelected());
-        removeAllBtn.addActionListener(e -> removeAllCookies());
-        removeBtn.setEnabled(false);
-        removeAllBtn.setEnabled(false);
-        mediaBtn.setEnabled(false);
-        JPanel actionRow = Theme.buttonGrid(3, refreshBtn, showAllBtn, avBtn, removeBtn, removeAllBtn);
-        settingsCard.add(actionRow);
+        innerTabs.addTab("cookies", "Куки", "cookie", Theme.COOKIE);
+        innerTabs.addTab("history", "История", "history", Theme.HISTORY);
+        innerTabs.addTab("media", "Медиа", "media", Theme.MEDIA);
+        innerTabs.addTab("archive", "Архив", "archive", Theme.ARCHIVE);
 
-        settingsCard.add(Box.createVerticalStrut(8));
+        JPanel center = new JPanel(new BorderLayout(0, 10));
+        centerColumn = center;
+        center.setOpaque(false);
+        JPanel tabRow = new JPanel(new BorderLayout());
+        tabRow.setOpaque(false);
+        tabRow.add(innerTabs, BorderLayout.WEST);
+        JPanel tabHelp = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        tabHelp.setOpaque(false);
+        tabHelp.add(Theme.helpButton("Куки браузера",
+                "Раздел читает локальные базы cookies, истории и кэша браузеров на этом компьютере (Chrome, Edge, Яндекс Браузер, Opera, Brave, Vivaldi, Chromium, Firefox) напрямую, только для чтения."
+                        + "<br><br><b>Куки</b> — таблица cookies с фильтрами, маскировкой значений, деталями выбранной записи, копированием значения, экспортом CSV/JSON/Netscape и удалением (с резервной копией). Cookies, зашифрованные ключом App-Bound (Chrome/Edge 127+), показываются без значения — PC Care не обходит защиту браузера."
+                        + "<br><b>История</b> — полная история посещений всех браузеров: поиск, периоды, экспорт CSV и сохранение ярлыков."
+                        + "<br><b>Медиа</b> — поиск фото, видео и аудио в истории, cookies и кэше выбранного браузера; двойной клик открывает просмотр."
+                        + "<br><b>Архив</b> — ZIP-архивы папки сохранения exports."
+                        + "<br><br>Слева — список браузеров и профилей: клик по карточке фильтрует раздел по этому источнику. Справа — папка сохранения: выбранная папка становится активной для скачивания и экспорта (перетащите карточку или строку на папку, чтобы сохранить файл в неё)."));
+        tabRow.add(tabHelp, BorderLayout.EAST);
+        center.add(tabRow, BorderLayout.NORTH);
+        contentHost.setLayout(new BorderLayout());
+        contentHost.setOpaque(false);
+        center.add(contentHost, BorderLayout.CENTER);
+        add(center, BorderLayout.CENTER);
+
+        saveFolder.setMessenger(s -> status.setText(s));
+        add(saveFolder, BorderLayout.EAST);
+
+        buildCookiesContent();
+        renderList();
+        showInnerTab("cookies");
+        out.setText("Нажмите «Обновить» — PC Care прочитает локальные cookie-базы, историю и кэш браузеров напрямую (read-only).\n"
+                + "Выберите cookie, чтобы увидеть детали, скопировать значение, name=value или сохранить файл в выбранную папку справа.");
+        updateButtons();
+        updateDetails();
+    }
+
+    /**
+     * Адаптивная раскладка трёх колонок: в узком окне боковые панели сжимаются,
+     * отдавая место центральной колонке с таблицей и вкладками.
+     */
+    @Override
+    public void doLayout() {
+        if (centerColumn == null || browserSidebar == null || saveFolder == null) {
+            super.doLayout();
+            return;
+        }
+        Insets in = getInsets();
+        int x = in.left, y = in.top;
+        int w = Math.max(0, getWidth() - in.left - in.right);
+        int h = Math.max(0, getHeight() - in.top - in.bottom);
+        int gap = 14;
+        int left = 268, right = 262, minSide = 230, centerMin = 430;
+        int need = centerMin - (w - gap * 2 - left - right);
+        if (need > 0) {
+            int give = Math.min(need, left - minSide); left -= give; need -= give;
+            give = Math.min(need, right - minSide); right -= give; need -= give;
+            if (need > 0) {
+                give = Math.min(need, left - 140); left -= give; need -= give;
+                give = Math.min(need, right - 140); right -= give;
+            }
+        }
+        int cw = Math.max(120, w - left - right - gap * 2);
+        browserSidebar.setBounds(x, y, left, h);
+        centerColumn.setBounds(x + left + gap, y, cw, h);
+        saveFolder.setBounds(x + left + gap + cw + gap, y, right, h);
+    }
+
+    private void buildCookiesContent() {
+        cookiesContent.setLayout(new BoxLayout(cookiesContent, BoxLayout.Y_AXIS));
+        cookiesContent.setOpaque(false);
+        cookiesContent.setAlignmentX(Component.LEFT_ALIGNMENT);
+        cookiesContent.setBorder(new EmptyBorder(2, 0, 6, 0));
+
+        // Плашки про шифрование App-Bound — в самом верху, как на скрине
+        banner1 = buildNotice(banner1Text, "lock", "Что это?", "help", () -> Theme.info(this, "Защита App-Bound",
+                "Chrome и Edge 127+ шифруют cookies ключом App-Bound (v20), привязанным к системной службе браузера.<br><br>"
+                        + "PC Care не обходит эту защиту: такие cookies показываются без значения — домен, имя, путь, срок, флаги и статус."));
+        banner1.setAlignmentX(Component.LEFT_ALIGNMENT);
+        banner1.setVisible(false);
+        cookiesContent.add(banner1);
+        cookiesContent.add(Box.createVerticalStrut(8));
+
+        banner2 = buildNotice(banner2Text, "bulb", "Обновить", "refresh", this::refresh);
+        banner2.setAlignmentX(Component.LEFT_ALIGNMENT);
+        banner2.setVisible(false);
+        cookiesContent.add(banner2);
+        cookiesContent.add(Box.createVerticalStrut(8));
+
+        // Таблица и панель деталей — сразу под уведомлениями, как на скрине
+        cookiesContent.add(buildCookiesTable());
+        cookiesContent.add(Box.createVerticalStrut(10));
+        cookiesContent.add(buildDetailsCard());
+        cookiesContent.add(Box.createVerticalStrut(10));
+
+        // Статус и полоса чтения
         JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
         statusRow.setOpaque(false);
         statusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         statusRow.add(status);
         statusRow.add(selectedLabel);
-        settingsCard.add(statusRow);
+        cookiesContent.add(statusRow);
         scanBar.setStringPainted(true);
         scanBar.setString("");
-        scanBar.setForeground(Theme.NEON_CYAN);
+        scanBar.setForeground(Theme.ACCENT);
         scanBar.setBackground(Theme.INPUT);
         scanBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(Theme.BORDER, 1, true), new EmptyBorder(2, 4, 2, 4)));
         scanBar.setAlignmentX(Component.LEFT_ALIGNMENT);
         scanBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 20));
         scanBar.setVisible(false);
-        settingsCard.add(Box.createVerticalStrut(6));
-        settingsCard.add(scanBar);
-
-        cookiesContent.setLayout(new BoxLayout(cookiesContent, BoxLayout.Y_AXIS));
-        cookiesContent.setOpaque(false);
-        cookiesContent.setAlignmentX(Component.LEFT_ALIGNMENT);
-        settingsCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-        listCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-        cookiesContent.add(settingsCard);
+        cookiesContent.add(Box.createVerticalStrut(6));
+        cookiesContent.add(scanBar);
         cookiesContent.add(Box.createVerticalStrut(10));
-        cookiesContent.add(listCard);
-        cookiesContent.add(Box.createVerticalStrut(14));
-        JComponent outCard = Theme.outputCard(out, 150);
+
+        // Чипсы-фильтры
+        String[] labels = {"Все куки", "Медиа", "Видео", "Аудио", "Фото", "Подозрительные", "Без защищённых", "Защищённые", "Не расшифрованы"};
+        String[] icons = {"cookie", "media", "media", "music", "image", "shield", "eye", "lock", "help"};
+        Color[] accents = {Theme.COOKIE, Theme.MEDIA, Theme.NEON_CYAN, Theme.SUCCESS, Theme.MEDIA, Theme.WARN, Theme.SUCCESS, Theme.ACCENT, Theme.DANGER};
+        JPanel chipsRow = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 6));
+        chipsRow.setOpaque(false);
+        chipsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            Chip chip = new Chip(labels[i], icons[i], accents[i], () -> selectFilter(idx));
+            chip.setSelected(i == 0);
+            filterChips.put(idx, chip);
+            chipsRow.add(chip);
+        }
+        cookiesContent.add(chipsRow);
+        cookiesContent.add(Box.createVerticalStrut(8));
+
+        // Кнопки действий
+        maskBtn.addActionListener(e -> {
+            maskValues = !maskValues;
+            maskBtn.setText(maskValues ? "Показать значения" : "Скрыть значения");
+            renderList();
+            updateDetails();
+        });
+        showAllBtn.addActionListener(e -> {
+            searchQuery = "";
+            filterBrowser = null;
+            filterProfile = null;
+            browserSidebar.clearSelection();
+            selectFilter(0);
+            renderList();
+        });
+        avBtn.addActionListener(e -> runAntivirus());
+        removeBtn.addActionListener(e -> removeSelected());
+        removeAllBtn.addActionListener(e -> removeAllCookies());
+        removeBtn.setEnabled(false);
+        removeAllBtn.setEnabled(false);
+        exportBtn.setToolTipText("Экспорт показанных cookies в CSV, JSON или Netscape cookies.txt");
+        exportBtn.addActionListener(e -> showExportMenu());
+        refreshBtn.setToolTipText("Перечитать cookies и историю браузеров");
+        refreshBtn.addActionListener(e -> refresh());
+        JPanel actionRow = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 6));
+        actionRow.setOpaque(false);
+        actionRow.add(refreshBtn);
+        actionRow.add(exportBtn);
+        actionRow.add(maskBtn);
+        actionRow.add(showAllBtn);
+        actionRow.add(avBtn);
+        actionRow.add(removeBtn);
+        actionRow.add(removeAllBtn);
+        actionRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        cookiesContent.add(actionRow);
+        cookiesContent.add(Box.createVerticalStrut(8));
+
+        removeBtn.setToolTipText("Ctrl+клик по строкам отмечает cookies для удаления; перед удалением создаётся резервная копия баз");
+
+        JComponent outCard = Theme.outputCard(out, 130);
         outCard.setAlignmentX(Component.LEFT_ALIGNMENT);
         cookiesContent.add(outCard);
-
-        contentHost.setOpaque(false);
-        contentHost.setAlignmentX(Component.LEFT_ALIGNMENT);
-        addL(contentHost);
-        showInnerTab("cookies");
-        out.setText("Нажмите «Обновить» — PC Care прочитает локальные cookie-базы, историю и кэш браузеров напрямую (read-only).\n"
-                + "Вкладки: «Куки», «Фото», «Аудио», «Видео», «История загрузок». "
-                + "Расшифровка cookies: Chromium v10/v11 (DPAPI + AES-GCM); v20 App-Bound — защищён браузером, показываются метаданные.");
-        updateButtons();
     }
 
-    private void addInnerTab(String key, String icon, String label) {
-        Theme.SideButton b = new Theme.SideButton(icon, label);
-        b.setPreferredSize(new Dimension(184, 38));
-        b.setMaximumSize(new Dimension(195, 38));
-        b.addActionListener(e -> showInnerTab(key));
-        innerTabs.put(key, b);
-        tabsRow.add(b);
+    // ── Плашки-уведомления и таблица куков ──────────────────────────────
+
+    @SuppressWarnings("serial")
+    private static JComponent noticeIcon(String icon) {
+        return new JComponent() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, w / 2.0, Theme.alpha(Theme.WARN, 34));
+                Theme.drawRound(g2, 0.5, 0.5, w - 1, h - 1, w / 2.0, Theme.alpha(Theme.WARN, 110), 1f);
+                Icons.paint(g2, icon, (w - 15) / 2.0, (h - 15) / 2.0, 15, Theme.WARN);
+                g2.dispose();
+            }
+            @Override public Dimension getPreferredSize() { return new Dimension(28, 28); }
+        };
+    }
+
+    private static JComponent noticeButton(String text, String icon, Runnable action) {
+        JComponent b = new JComponent() {
+            private boolean hover;
+            {
+                setFont(Theme.font(Font.BOLD, 12f));
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                    @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                    @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (SwingUtilities.isLeftMouseButton(e)) action.run();
+                    }
+                });
+            }
+            @Override public Dimension getPreferredSize() {
+                FontMetrics fm = getFontMetrics(getFont());
+                return new Dimension(14 + 14 + 6 + fm.stringWidth(text) + 14, 30);
+            }
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, h / 2.0, hover ? Theme.alpha(Theme.WARN, 40) : Theme.alpha(Theme.WARN, 18));
+                Theme.drawRound(g2, 0.5, 0.5, w - 1, h - 1, (h - 1) / 2.0, Theme.alpha(Theme.WARN, hover ? 210 : 140), 1f);
+                Icons.paint(g2, icon, 14, (h - 13) / 2.0, 13, Theme.WARN);
+                g2.setFont(getFont());
+                g2.setColor(Theme.WARN);
+                FontMetrics fm = g2.getFontMetrics();
+                g2.drawString(text, 14 + 14 + 6, (h + fm.getAscent() - fm.getDescent()) / 2);
+                g2.dispose();
+            }
+        };
+        b.setOpaque(false);
+        return b;
+    }
+
+    private JComponent buildNotice(JLabel textLabel, String icon, String btnText, String btnIcon, Runnable action) {
+        Theme.RoundedPanel p = new Theme.RoundedPanel(12, new Color(0x221D11), new Color(0x6E5A22));
+        p.setLayout(new BorderLayout(10, 6));
+        p.setBorder(new EmptyBorder(10, 12, 10, 12));
+        JPanel left = new JPanel(new BorderLayout(10, 0));
+        left.setOpaque(false);
+        JPanel iconWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
+        iconWrap.setOpaque(false);
+        iconWrap.add(noticeIcon(icon));
+        left.add(iconWrap, BorderLayout.WEST);
+        textLabel.setFont(Theme.font(Font.PLAIN, 12.5f));
+        textLabel.setForeground(new Color(0xE6C36B));
+        left.add(textLabel, BorderLayout.CENTER);
+        p.add(left, BorderLayout.CENTER);
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        right.setOpaque(false);
+        right.add(noticeButton(btnText, btnIcon, action));
+        p.add(right, BorderLayout.EAST);
+        return p;
+    }
+
+    private static void addCol(Container row, GridBagLayout grid, GridBagConstraints gc, int x, Component c, double weight, int minWidth) {
+        gc.gridx = x;
+        gc.weightx = weight;
+        gc.gridwidth = 1;
+        if (minWidth > 0) {
+            // Минимальный размер задаём явно: у «голых» JComponent (плашки) своего минимума нет,
+            // и GridBagLayout при нехватке ширины схлопывает колонку до нуля.
+            Dimension pref = new Dimension(minWidth, c.getPreferredSize().height > 0 ? c.getPreferredSize().height : 18);
+            c.setPreferredSize(pref);
+            c.setMinimumSize(new Dimension(0, pref.height));
+        }
+        grid.setConstraints(c, gc);
+        row.add(c);
+    }
+
+    private static JLabel headerLabel(String t) {
+        JLabel l = new JLabel(t);
+        l.setFont(Theme.font(Font.BOLD, 9.5f));
+        l.setForeground(Theme.MUTED);
+        return l;
+    }
+
+    private JComponent buildTableHeader() {
+        GridBagLayout grid = new GridBagLayout();
+        JPanel row = new JPanel(grid);
+        row.setBackground(new Color(0x1A1F2D));
+        row.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_SOFT),
+                new EmptyBorder(9, 14, 9, 10)));
+        GridBagConstraints gc = new GridBagConstraints();
+        gc.fill = GridBagConstraints.HORIZONTAL;
+        gc.insets = new Insets(0, 0, 0, 4);
+        gc.anchor = GridBagConstraints.WEST;
+        addCol(row, grid, gc, 0, headerLabel("ДОМЕН ▲"), 0.9, 92);
+        addCol(row, grid, gc, 1, headerLabel("ИМЯ"), 0.26, 62);
+        addCol(row, grid, gc, 2, headerLabel("ЗНАЧЕНИЕ"), 0.5, 112);
+        addCol(row, grid, gc, 3, headerLabel("ПУТЬ"), 0.04, 32);
+        addCol(row, grid, gc, 4, headerLabel("ИСТЕКАЕТ"), 0.16, 72);
+        addCol(row, grid, gc, 5, headerLabel("ФЛАГИ"), 0.42, 118);
+        addCol(row, grid, gc, 6, headerLabel("СТАТУС"), 0.16, 72);
+        return row;
+    }
+
+    private JComponent buildCookiesTable() {
+        Theme.RoundedPanel card = new Theme.RoundedPanel(14, new Color(0x141824), Theme.BORDER_SOFT);
+        card.setLayout(new BorderLayout());
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.add(buildTableHeader(), BorderLayout.NORTH);
+
+        cookieList.setLayout(new BoxLayout(cookieList, BoxLayout.Y_AXIS));
+        cookieList.setOpaque(false);
+        cookieList.setBorder(new EmptyBorder(4, 0, 4, 0));
+        JScrollPane sp = new JScrollPane(cookieList);
+        sp.setBorder(null);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sp.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
+        sp.getVerticalScrollBar().setUI(new FlatScrollBarUI());
+        sp.getVerticalScrollBar().setUnitIncrement(22);
+        sp.setPreferredSize(new Dimension(600, 420));
+        card.add(sp, BorderLayout.CENTER);
+
+        JPanel foot = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 6));
+        foot.setOpaque(false);
+        moreBtn.addActionListener(e -> { cookieLimit += COOKIE_PAGE; renderList(); });
+        moreBtn.setVisible(false);
+        foot.add(moreBtn);
+        card.add(foot, BorderLayout.SOUTH);
+        return card;
+    }
+
+    private static JComponent flagPill(String text, Color color) {
+        JComponent p = new JComponent() {
+            {
+                setFont(Theme.font(Font.BOLD, 8.5f));
+                FontMetrics fm = getFontMetrics(getFont());
+                Dimension d = new Dimension(fm.stringWidth(text) + 10, 18);
+                setPreferredSize(d);
+                setMinimumSize(d);
+                setMaximumSize(d);
+                setOpaque(false);
+            }
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, h / 2.0, Theme.alpha(color, 30));
+                Theme.drawRound(g2, 0.5, 0.5, w - 1, h - 1, (h - 1) / 2.0, Theme.alpha(color, 90), 1f);
+                g2.setFont(getFont());
+                g2.setColor(color);
+                FontMetrics fm = g2.getFontMetrics();
+                g2.drawString(text, (w - fm.stringWidth(text)) / 2, (h + fm.getAscent() - fm.getDescent()) / 2);
+                g2.dispose();
+            }
+        };
+        return p;
+    }
+
+    private static String shortProtection(BrowserCookies.Cookie c) {
+        String p = c.protection == null ? "" : c.protection;
+        if (p.contains("App-Bound") || p.startsWith("v20")) return "App-Bound";
+        if (p.isBlank()) return c.encrypted ? "защищено" : "открыто";
+        int br = p.indexOf(" (");
+        return br > 0 ? p.substring(0, br) : p;
+    }
+
+    private static String expiryDate(long epochMs) {
+        try {
+            return LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), ZoneId.systemDefault()).format(EXPIRY_FMT);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Срок действия cookie по-русски: «через 12 мес.», «через 6 дн.», «истёк срок». */
+    private static String expiresText(long expiresUtc) {
+        if (expiresUtc <= 0) return "сеансовая";
+        long diff = expiresUtc - System.currentTimeMillis();
+        if (diff <= 0) return "истёк срок";
+        long mins = diff / 60000L;
+        if (mins < 60) return "через " + Math.max(1, mins) + " мин";
+        long hours = diff / 3600000L;
+        if (hours < 24) return "через " + hours + " ч.";
+        long days = diff / 86400000L;
+        if (days < 31) return "через " + days + " дн.";
+        long months = Math.max(1, (long) (days * 12.0 / 365.0));
+        if (months >= 24) return "через " + (days / 365) + " г.";
+        return "через " + months + " мес.";
+    }
+
+    private boolean inSource(String browser, String profile) {
+        if (filterBrowser == null) return true;
+        if (!filterBrowser.equals(browser)) return false;
+        return filterProfile == null || filterProfile.equals(profile);
+    }
+
+    private void updateRowSelection() {
+        for (Map.Entry<BrowserCookies.Cookie, CookieRow> en : rowMap.entrySet()) {
+            en.getValue().setSelected(en.getKey() == detailCookie || selected.contains(en.getKey()));
+        }
+    }
+
+    /** Строка таблицы куков: цветная точка, домен, имя, значение, путь, срок, флаги, статус. */
+    private final class CookieRow extends JPanel {
+        private final BrowserCookies.Cookie cookie;
+        private boolean selected, hover;
+
+        CookieRow(BrowserCookies.Cookie c) {
+            super(new GridBagLayout());
+            this.cookie = c;
+            setOpaque(false);
+            setAlignmentX(Component.LEFT_ALIGNMENT);
+            setBorder(new EmptyBorder(6, 14, 6, 10));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+            setPreferredSize(new Dimension(400, 38));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+            GridBagLayout grid = (GridBagLayout) getLayout();
+            GridBagConstraints gc = new GridBagConstraints();
+            gc.fill = GridBagConstraints.HORIZONTAL;
+            gc.insets = new Insets(0, 0, 0, 4);
+            gc.anchor = GridBagConstraints.WEST;
+
+            // Домен: жёлтая точка + домен
+            JPanel domainCell = new JPanel(new FlowLayout(FlowLayout.LEFT, 7, 0));
+            domainCell.setOpaque(false);
+            JComponent dot = new JComponent() {
+                { setPreferredSize(new Dimension(8, 8)); setOpaque(false); }
+                @Override protected void paintComponent(Graphics g) {
+                    Graphics2D g2 = Theme.prep(g);
+                    Theme.fillRound(g2, 0, 0, 8, 8, 4, c.suspicious.isEmpty() ? Theme.COOKIE : Theme.DANGER);
+                    g2.dispose();
+                }
+            };
+            domainCell.add(dot);
+            JLabel host = new JLabel(shorten(c.host == null || c.host.isBlank() ? "(без домена)" : c.host, 18));
+            host.setFont(Theme.font(Font.BOLD, 12.5f));
+            host.setForeground(Theme.TEXT);
+            domainCell.add(host);
+            addCol(this, grid, gc, 0, domainCell, 0.9, 92);
+
+            // Имя
+            JLabel nameLbl = new JLabel(shorten(c.name == null || c.name.isBlank() ? "—" : c.name, 18));
+            nameLbl.setFont(Theme.font(Font.PLAIN, 11.5f));
+            nameLbl.setForeground(Theme.TEXT_2);
+            addCol(this, grid, gc, 1, nameLbl, 0.26, 62);
+
+            // Значение
+            JComponent valCell;
+            if (c.encrypted && !c.decrypted) {
+                JLabel lock = new JLabel("скрыто (" + shortProtection(c) + ")",
+                        new SaveFolderPanel.IconView("lock", 11, new Color(0xE8C06A)), SwingConstants.LEFT);
+                lock.setFont(Theme.font(Font.PLAIN, 11f));
+                lock.setForeground(new Color(0xE8C06A));
+                lock.setIconTextGap(5);
+                valCell = lock;
+            } else {
+                String v = c.value == null ? "" : c.value;
+                boolean empty = v.isEmpty();
+                if (empty) v = "(пусто)";
+                else if (maskValues) v = "••••••••";
+                JLabel vl = new JLabel(shorten(v, 24));
+                vl.setFont(new Font("Consolas", Font.PLAIN, 11));
+                vl.setForeground(empty ? Theme.MUTED : Theme.TEXT_2);
+                vl.setToolTipText(empty || maskValues ? null : shorten(c.value, 300));
+                valCell = vl;
+            }
+            addCol(this, grid, gc, 2, valCell, 0.5, 112);
+
+            // Путь
+            JLabel pathLbl = new JLabel(shorten(c.path == null || c.path.isBlank() ? "/" : c.path, 9));
+            pathLbl.setFont(Theme.font(Font.PLAIN, 11f));
+            pathLbl.setForeground(Theme.MUTED);
+            addCol(this, grid, gc, 3, pathLbl, 0.04, 32);
+
+            // Истекает
+            JLabel expLbl = new JLabel(expiresText(c.expiresUtc));
+            expLbl.setFont(Theme.font(Font.PLAIN, 11f));
+            expLbl.setForeground(Theme.MUTED);
+            addCol(this, grid, gc, 4, expLbl, 0.16, 72);
+
+            // Флаги: не больше двух плашек в строке + «+N»
+            JPanel flags = new JPanel(new FlowLayout(FlowLayout.LEFT, 3, 0));
+            flags.setOpaque(false);
+            String[] flagNames = new String[3];
+            Color[] flagColors = new Color[3];
+            int flagCount = 0;
+            if (c.secure) { flagNames[flagCount] = "Secure"; flagColors[flagCount++] = Theme.SUCCESS; }
+            if (c.httpOnly) { flagNames[flagCount] = "HttpOnly"; flagColors[flagCount++] = new Color(0x4F8DFF); }
+            if (c.sameSite != null && !c.sameSite.isBlank()) {
+                flagNames[flagCount] = "SameSite=" + c.sameSite; flagColors[flagCount++] = Theme.MUTED;
+            }
+            int showFlags = Math.min(2, flagCount);
+            for (int fi = 0; fi < showFlags; fi++) flags.add(flagPill(flagNames[fi], flagColors[fi]));
+            if (flagCount > 2) flags.add(flagPill("+" + (flagCount - 2), Theme.FAINT));
+            addCol(this, grid, gc, 5, flags, 0.42, 118);
+
+            // Статус
+            String statusStr;
+            Color statusColor;
+            if (c.encrypted && !c.decrypted) {
+                statusStr = shortProtection(c);
+                statusColor = Theme.WARN;
+            } else if (!c.suspicious.isEmpty()) {
+                statusStr = "подозрительная";
+                statusColor = Theme.DANGER;
+            } else {
+                statusStr = c.encrypted ? "расшифровано" : "открыто";
+                statusColor = Theme.SUCCESS;
+            }
+            JLabel statusLbl = new JLabel("● " + shorten(statusStr, 12));
+            statusLbl.setFont(Theme.font(Font.PLAIN, 11f));
+            statusLbl.setForeground(statusColor);
+            addCol(this, grid, gc, 6, statusLbl, 0.16, 72);
+
+            setToolTipText("<html><b>" + esc(c.host) + "</b> · " + esc(c.name) + "<br>"
+                    + "Путь: " + esc(c.path) + " · " + esc(expiresText(c.expiresUtc)) + "<br>"
+                    + (c.encrypted && !c.decrypted ? "Значение защищено: " + esc(c.protection)
+                    : "Значение: " + esc(shorten(c.value, 90))) + "<br>"
+                    + "Клик — выбрать. Ctrl+клик — отметить для удаления. Правая кнопка — меню.</html>");
+
+            java.awt.event.MouseAdapter ma = new java.awt.event.MouseAdapter() {
+                @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                    if (!SwingUtilities.isLeftMouseButton(e)) return;
+                    if (e.isControlDown()) {
+                        if (CookiesPanel.this.selected.contains(c)) CookiesPanel.this.selected.remove(c);
+                        else CookiesPanel.this.selected.add(c);
+                        updateButtons();
+                    }
+                    detailCookie = c;
+                    updateRowSelection();
+                    updateDetails();
+                    if (e.getClickCount() >= 2 && c.value != null && !c.value.isEmpty()) {
+                        Theme.copyText(c.value);
+                        status.setText("Скопировано значение cookie");
+                    }
+                }
+            };
+            addMouseListenerDeep(this, ma);
+            Theme.onRightClick(this, me -> showMenu(c, me));
+        }
+
+        void setSelected(boolean b) {
+            if (selected != b) { selected = b; repaint(); }
+        }
+
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = Theme.prep(g);
+            int w = getWidth(), h = getHeight();
+            if (selected) {
+                Theme.fillRound(g2, 4, 2, w - 8, h - 4, 8, Theme.alpha(Theme.CYAN, 44));
+                Theme.fillRound(g2, 4, 4, 3, h - 8, 2, Theme.CYAN);
+            } else if (hover) {
+                Theme.fillRound(g2, 4, 2, w - 8, h - 4, 8, Theme.alpha(Theme.SURFACE_2, 120));
+            }
+            g2.setColor(Theme.alpha(Theme.BORDER_SOFT, 170));
+            g2.fillRect(12, h - 1, w - 24, 1);
+            g2.dispose();
+        }
+    }
+
+    private static void addMouseListenerDeep(Component c, java.awt.event.MouseAdapter ma) {
+        c.addMouseListener(ma);
+        if (c instanceof Container ct) for (Component ch : ct.getComponents()) addMouseListenerDeep(ch, ma);
+    }
+
+    private void applySourceFilter() {
+        renderList();
+        if (fullHistoryPanel != null) fullHistoryPanel.setSourceFilter(filterBrowser, filterProfile);
+        if (mediaPanel != null) mediaPanel.setSourceFilter(filterBrowser, filterProfile);
+    }
+
+    @SuppressWarnings("serial")
+    private static JComponent circleIcon(String icon, Color accent, int size) {
+        return new JComponent() {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, w / 2.0, Theme.alpha(accent, 46));
+                Theme.drawRound(g2, 0.5, 0.5, w - 1, h - 1, w / 2.0, Theme.alpha(accent, 120), 1f);
+                double s = Math.min(18, w * 0.5);
+                Icons.paint(g2, icon, (w - s) / 2.0, (h - s) / 2.0, s, accent);
+                g2.dispose();
+            }
+            @Override public Dimension getPreferredSize() { return new Dimension(size, size); }
+            @Override public Dimension getMinimumSize() { return getPreferredSize(); }
+        };
+    }
+
+    private static JComponent iconCircleButton(String icon, String tip, Runnable action) {
+        JComponent b = new JComponent() {
+            private boolean hover;
+            {
+                setPreferredSize(new Dimension(34, 34));
+                setToolTipText(tip);
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                    @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                    @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (SwingUtilities.isLeftMouseButton(e)) action.run();
+                    }
+                });
+            }
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D g2 = Theme.prep(g);
+                int w = getWidth(), h = getHeight();
+                Theme.fillRound(g2, 0, 0, w, h, w / 2.0, hover ? Theme.SURFACE_3 : new Color(0x141824));
+                Theme.drawRound(g2, 0.5, 0.5, w - 1, h - 1, w / 2.0, hover ? Theme.BORDER : Theme.BORDER_SOFT, 1f);
+                Icons.paint(g2, icon, (w - 16) / 2.0, (h - 16) / 2.0, 16, hover ? Theme.TEXT : Theme.TEXT_2);
+                g2.dispose();
+            }
+        };
+        b.setOpaque(false);
+        return b;
+    }
+
+    private static JScrollPane scrollWrap(JComponent content) {
+        JScrollPane sp = new JScrollPane(new VScroll(content));
+        sp.setBorder(null);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sp.getVerticalScrollBar().setUI(new FlatScrollBarUI());
+        sp.getVerticalScrollBar().setUnitIncrement(18);
+        return sp;
+    }
+
+    private static final class VScroll extends JPanel implements Scrollable {
+        VScroll(JComponent content) {
+            super(new BorderLayout());
+            setOpaque(false);
+            add(content, BorderLayout.NORTH);
+        }
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 18; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return 140; }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+    }
+
+    private void selectFilter(int idx) {
+        filterIndex = Math.max(0, Math.min(filterChips.size() - 1, idx));
+        for (Map.Entry<Integer, Chip> e : filterChips.entrySet()) e.getValue().setSelected(e.getKey() == filterIndex);
+        renderList();
+    }
+
+    private JPanel buildDetailsCard() {
+        Theme.RoundedPanel card = new Theme.RoundedPanel(14, new Color(0x141824), Theme.BORDER_SOFT);
+        card.setLayout(new BorderLayout(12, 0));
+        card.setBorder(new EmptyBorder(12, 14, 12, 14));
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
+
+        JPanel titles = new JPanel();
+        titles.setOpaque(false);
+        titles.setLayout(new BoxLayout(titles, BoxLayout.Y_AXIS));
+        detailName.setFont(Theme.font(Font.BOLD, 14f));
+        detailName.setForeground(Theme.TEXT);
+        detailName.setAlignmentX(Component.LEFT_ALIGNMENT);
+        detailMeta.setFont(Theme.font(Font.PLAIN, 11.5f));
+        detailMeta.setForeground(Theme.MUTED);
+        detailMeta.setAlignmentX(Component.LEFT_ALIGNMENT);
+        titles.add(detailName);
+        titles.add(Box.createVerticalStrut(3));
+        titles.add(detailMeta);
+        card.add(titles, BorderLayout.CENTER);
+
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
+        btns.setOpaque(false);
+        copyValBtn.addActionListener(e -> {
+            if (detailCookie != null && detailCookie.value != null && !detailCookie.value.isEmpty()) {
+                Theme.copyText(detailCookie.value);
+                status.setText("Скопировано значение cookie");
+            }
+        });
+        copyPairBtn.addActionListener(e -> {
+            if (detailCookie != null) {
+                Theme.copyText(detailCookie.name + "=" + (detailCookie.value == null ? "" : detailCookie.value));
+                status.setText("Скопировано: name=value");
+            }
+        });
+        saveBtn.addActionListener(e -> saveDetailCookie());
+        copyValBtn.setToolTipText("Копировать полное значение выбранной cookie");
+        copyPairBtn.setToolTipText("Копировать строку name=value");
+        saveBtn.setToolTipText("Сохранить cookie в активную папку сохранения");
+        // порядок как на скрине: Сохранить · name=value · Копировать значение
+        btns.add(saveBtn);
+        btns.add(copyPairBtn);
+        btns.add(copyValBtn);
+        card.add(btns, BorderLayout.EAST);
+        return card;
+    }
+
+    private void updateDetails() {
+        BrowserCookies.Cookie c = detailCookie;
+        boolean has = c != null;
+        boolean locked = has && c.encrypted && !c.decrypted;
+        boolean hasValue = has && c.value != null && !c.value.isEmpty();
+        copyValBtn.setEnabled(hasValue && !locked);
+        copyPairBtn.setEnabled(hasValue && !locked);
+        saveBtn.setEnabled(has);
+        if (!has) {
+            detailName.setText("Выберите cookie в таблице");
+            detailMeta.setText("Клик по строке — подробности и действия");
+            return;
+        }
+        detailName.setText(c.name == null || c.name.isBlank() ? "(без имени)" : c.name);
+        String host = c.host == null || c.host.isEmpty() ? "(без домена)" : c.host;
+        String path = c.path == null || c.path.isBlank() ? "/" : c.path;
+        StringBuilder meta = new StringBuilder("<html>");
+        meta.append(esc(host)).append(esc(path.equals("/") ? "/" : path + "/"));
+        if (c.expiresUtc > 0) {
+            meta.append(" · до ").append(esc(expiryDate(c.expiresUtc))).append(" (").append(esc(expiresText(c.expiresUtc))).append(")");
+        } else {
+            meta.append(" · сеансовая");
+        }
+        meta.append(" · ").append(esc(c.browser)).append(" · ").append(esc(c.profile.isBlank() ? "профиль по умолчанию" : c.profile));
+        meta.append("</html>");
+        detailMeta.setText(meta.toString());
+        detailValue.setText("");
+    }
+
+    private static String uniqueFile(Path dir, String base, String ext) {
+        try { Files.createDirectories(dir); } catch (Exception ignored) {}
+        String safe = (base == null ? "cookie" : base).replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_");
+        if (safe.length() > 80) safe = safe.substring(0, 80);
+        Path p = dir.resolve(safe + "." + ext);
+        int n = 2;
+        while (Files.exists(p)) p = dir.resolve(safe + "-" + (n++) + "." + ext);
+        return p.toString();
+    }
+
+    private void saveDetailCookie() {
+        BrowserCookies.Cookie c = detailCookie;
+        if (c == null) return;
+        try {
+            Path dir = ExportFolders.active();
+            Path file = Path.of(uniqueFile(dir, safePart(c.host + "-" + c.name), "txt"));
+            StringBuilder sb = new StringBuilder();
+            sb.append("Домен: ").append(c.host).append("\n")
+                    .append("Имя: ").append(c.name).append("\n")
+                    .append("Значение: ").append(c.value == null ? "" : c.value).append("\n")
+                    .append("Путь: ").append(c.path).append("\n")
+                    .append("Браузер: ").append(c.browser).append(" / ").append(c.profile).append("\n")
+                    .append("Защита: ").append(c.encrypted ? (c.decrypted ? "расшифровано" : "защищено") : "открыто").append(" (").append(c.protection).append(")\n")
+                    .append("Secure: ").append(c.secure).append(", HttpOnly: ").append(c.httpOnly).append(", SameSite: ").append(c.sameSite).append("\n")
+                    .append("Последний доступ: ").append(c.lastAccessText == null ? "" : c.lastAccessText).append("\n");
+            Files.writeString(file, sb.toString(), StandardCharsets.UTF_8);
+            status.setText("Сохранено: " + file);
+            out.append("Cookie сохранена: " + file + "\n");
+        } catch (Exception e) {
+            out.append("Не удалось сохранить cookie: " + e.getMessage() + "\n");
+        }
+    }
+
+    private static String safePart(String s) {
+        String t = s == null ? "" : s.replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_").trim();
+        return t.isEmpty() ? "cookie" : t;
+    }
+
+    private List<BrowserCookies.Cookie> visibleCookies() {
+        String q = searchQuery;
+        List<BrowserCookies.Cookie> res = new ArrayList<>();
+        for (BrowserCookies.Cookie c : cookies) {
+            if (!matches(c, q, filterIndex)) continue;
+            if (filterBrowser != null && (!filterBrowser.equals(c.browser)
+                    || (filterProfile != null && !filterProfile.equals(c.profile)))) continue;
+            res.add(c);
+        }
+        return res;
+    }
+
+    private void showExportMenu() {
+        JPopupMenu pm = Theme.popup();
+        pm.add(Theme.item("CSV (таблица)…", () -> exportCookies("csv")));
+        pm.add(Theme.item("JSON…", () -> exportCookies("json")));
+        pm.add(Theme.item("Netscape cookies.txt…", () -> exportCookies("txt")));
+        pm.show(this, 10, exportBtn.getHeight());
+    }
+
+    private void exportCookies(String type) {
+        if (busy) return;
+        List<BrowserCookies.Cookie> list = visibleCookies();
+        if (list.isEmpty()) {
+            status.setText("Нечего экспортировать");
+            return;
+        }
+        try {
+            Path dir = ExportFolders.active();
+            Path file = Path.of(uniqueFile(dir, "cookies-" + type, type.equals("txt") ? "txt" : type));
+            StringBuilder sb = new StringBuilder();
+            if ("csv".equals(type)) {
+                sb.append('\uFEFF').append("Браузер,Профиль,Домен,Имя,Путь,Значение,Защита,Расшифровано,Secure,HttpOnly,SameSite,Последний доступ\n");
+                for (BrowserCookies.Cookie c : list) {
+                    sb.append(csv(c.browser)).append(',').append(csv(c.profile)).append(',').append(csv(c.host)).append(',')
+                            .append(csv(c.name)).append(',').append(csv(c.path)).append(',').append(csv(c.value)).append(',')
+                            .append(csv(c.protection)).append(',').append(c.decrypted).append(',').append(c.secure).append(',')
+                            .append(c.httpOnly).append(',').append(csv(c.sameSite)).append(',').append(csv(c.lastAccessText)).append('\n');
+                }
+            } else if ("json".equals(type)) {
+                sb.append("[\n");
+                for (int i = 0; i < list.size(); i++) {
+                    BrowserCookies.Cookie c = list.get(i);
+                    sb.append("  {\"browser\":\"").append(json(c.browser)).append("\",\"profile\":\"").append(json(c.profile))
+                            .append("\",\"domain\":\"").append(json(c.host)).append("\",\"name\":\"").append(json(c.name))
+                            .append("\",\"path\":\"").append(json(c.path)).append("\",\"value\":\"").append(json(c.value))
+                            .append("\",\"protection\":\"").append(json(c.protection)).append("\",\"encrypted\":").append(c.encrypted)
+                            .append(",\"decrypted\":").append(c.decrypted).append(",\"secure\":").append(c.secure)
+                            .append(",\"httpOnly\":").append(c.httpOnly).append(",\"sameSite\":\"").append(json(c.sameSite)).append("\"}");
+                    sb.append(i + 1 < list.size() ? ",\n" : "\n");
+                }
+                sb.append("]\n");
+            } else {
+                sb.append("# Netscape HTTP Cookie File\n# Экспорт PC Care\n");
+                for (BrowserCookies.Cookie c : list) {
+                    if (c.encrypted && !c.decrypted) continue;
+                    sb.append(c.host).append('\t').append(c.host.startsWith(".") ? "TRUE" : "FALSE").append('\t')
+                            .append(c.path == null || c.path.isEmpty() ? "/" : c.path).append('\t')
+                            .append(c.secure ? "TRUE" : "FALSE").append('\t')
+                            .append(c.expiresUtc > 0 ? c.expiresUtc / 1000L : 0).append('\t')
+                            .append(c.name).append('\t').append(c.value == null ? "" : c.value).append('\n');
+                }
+            }
+            Files.writeString(file, sb.toString(), StandardCharsets.UTF_8);
+            status.setText("Экспортировано: " + list.size() + " → " + file);
+            out.append("Экспорт cookies (" + list.size() + "): " + file + "\n");
+            out.setCaretPosition(out.getDocument().getLength());
+        } catch (Exception e) {
+            out.append("Ошибка экспорта: " + e.getMessage() + "\n");
+        }
+    }
+
+    private static String csv(String s) {
+        String v = s == null ? "" : s;
+        return "\"" + v.replace("\"", "\"\"") + "\"";
+    }
+
+    private static String json(String s) {
+        String v = s == null ? "" : s;
+        return v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n");
     }
 
     private void showInnerTab(String key) {
         currentTab = key;
-        for (Map.Entry<String, Theme.SideButton> e : innerTabs.entrySet()) e.getValue().setActive(e.getKey().equals(key));
+        innerTabs.setActive(key);
         contentHost.removeAll();
         if ("cookies".equals(key)) {
-            contentHost.add(cookiesContent, BorderLayout.CENTER);
-            contentHost.setMaximumSize(new Dimension(Integer.MAX_VALUE, contentHost.getPreferredSize().height));
-        } else if ("downloads".equals(key)) {
-            JPanel p = buildDownloadsPanel();
-            contentHost.add(p, BorderLayout.CENTER);
-            contentHost.setMaximumSize(new Dimension(Integer.MAX_VALUE, contentHost.getPreferredSize().height));
+            contentHost.add(scrollWrap(cookiesContent), BorderLayout.CENTER);
         } else if ("history".equals(key)) {
             if (fullHistoryPanel == null) fullHistoryPanel = new BrowserHistoryPanel();
-            fullHistoryPanel.setPreferredSize(new Dimension(1000, 620));
-            fullHistoryPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 640));
+            fullHistoryPanel.setSourceFilter(filterBrowser, filterProfile);
+            fullHistoryPanel.setSearchQuery(searchQuery);
             contentHost.add(fullHistoryPanel, BorderLayout.CENTER);
-            contentHost.setMaximumSize(new Dimension(Integer.MAX_VALUE, 660));
-        } else {
-            int filter = "photo".equals(key) ? 1 : "audio".equals(key) ? 3 : 2;
-            MediaGalleryDialog g = new MediaGalleryDialog(history, cookies, filter, true);
-            g.setPreferredSize(new Dimension(1000, 620));
-            g.setMaximumSize(new Dimension(Integer.MAX_VALUE, 620));
-            contentHost.add(g, BorderLayout.CENTER);
-            contentHost.setMaximumSize(new Dimension(Integer.MAX_VALUE, 640));
+        } else if ("media".equals(key)) {
+            if (mediaPanel == null) mediaPanel = new MediaGalleryDialog(history, cookies, 0, true);
+            mediaPanel.setSourceFilter(filterBrowser, filterProfile);
+            mediaPanel.setSearchQuery(searchQuery);
+            contentHost.add(mediaPanel, BorderLayout.CENTER);
+        } else if ("archive".equals(key)) {
+            if (archivePanel == null) archivePanel = new ArchiveTabPanel();
+            contentHost.add(archivePanel, BorderLayout.CENTER);
         }
         contentHost.revalidate();
         contentHost.repaint();
@@ -228,9 +998,9 @@ public final class CookiesPanel extends Page implements Screen {
                 row.setBorder(new EmptyBorder(8, 8, 8, 8));
                 StringBuilder sb = new StringBuilder();
                 sb.append("<b>").append(esc(shorten(d.fileName, 75))).append("</b>")
-                        .append(" <span style='color:").append(exists ? "#2DFFD3" : "#FACC15").append("'>")
+                        .append(" <span style='color:").append(exists ? "#34D399" : "#FBBF24").append("'>")
                         .append(exists ? "· на диске" : "· файл удалён").append("</span>")
-                        .append("<br><span style='color:#8EA3C4'>").append(esc(d.browser)).append(" / ").append(esc(d.profile))
+                        .append("<br><span style='color:#7C86A2'>").append(esc(d.browser)).append(" / ").append(esc(d.profile))
                         .append(" · ").append(esc(d.lastVisitText == null ? "" : d.lastVisitText));
                 if (fs > 0) sb.append(" · ").append(Utils.bytes(fs));
                 if (!d.mimeType.isEmpty()) sb.append(" · ").append(esc(d.mimeType));
@@ -265,18 +1035,18 @@ public final class CookiesPanel extends Page implements Screen {
                 if (n++ >= 200) break;
                 Theme.RowPanel row = Theme.rowPanel();
                 row.setBorder(new EmptyBorder(8, 0, 8, 0));
-                String color = "Ошибка".equals(e.status) ? "#FF4D6D" : "Скачано".equals(e.status) ? "#2DFFD3"
-                        : "Пропуск".equals(e.status) ? "#FACC15" : "#22D3EE";
+                String color = "Ошибка".equals(e.status) ? "#F87171" : "Скачано".equals(e.status) ? "#34D399"
+                        : "Пропуск".equals(e.status) ? "#FBBF24" : "#38BDF8";
                 StringBuilder sb = new StringBuilder();
                 sb.append("<b style='color:").append(color).append("'>").append(esc(e.status)).append("</b> · ")
                         .append(esc(shorten(e.fileName, 70)))
-                        .append(" <span style='color:#8EA3C4'>· ").append(esc(e.format)).append("</span>");
+                        .append(" <span style='color:#7C86A2'>· ").append(esc(e.format)).append("</span>");
                 try { long sz = Long.parseLong(e.size); if (sz > 0) sb.append(" · ").append(Utils.bytes(sz)); } catch (Exception ignored) {}
-                sb.append("<br><span style='color:#8EA3C4'>").append(esc(e.time)).append(" · ")
+                sb.append("<br><span style='color:#7C86A2'>").append(esc(e.time)).append(" · ")
                         .append(esc(e.domain)).append(" · ").append(esc(e.browser)).append(" / ").append(esc(e.profile))
                         .append(" · ").append(esc(e.source)).append("</span>");
                 if (e.message != null && !e.message.isEmpty()) {
-                    sb.append("<br><span style='color:#FF4D6D'>Примечание/ошибка: ").append(esc(e.message)).append("</span>");
+                    sb.append("<br><span style='color:#F87171'>Примечание/ошибка: ").append(esc(e.message)).append("</span>");
                 }
                 row.add(Theme.htmlLabel(sb.toString(), 760, 12.5f, Theme.MUTED), BorderLayout.CENTER);
                 Theme.addRow(card, row);
@@ -340,13 +1110,11 @@ public final class CookiesPanel extends Page implements Screen {
                         Graphics2D g2 = (Graphics2D) g.create();
                         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                        g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
                         g2.setColor(Theme.INPUT);
                         g2.fillRect(0, 0, getWidth(), getHeight());
-                        g2.setColor(getModel().isRollover() ? Theme.ACCENT : Theme.NEON_CYAN);
-                        g2.setFont(Theme.font(Font.BOLD, 13f));
-                        FontMetrics fm = g2.getFontMetrics();
-                        String s = "▾";
-                        g2.drawString(s, Math.max(2, (getWidth() - fm.stringWidth(s)) / 2), (getHeight() - fm.getHeight()) / 2 + fm.getAscent());
+                        Theme.paintChevronDown(g2, getWidth() / 2.0, getHeight() / 2.0, 4.2,
+                                getModel().isRollover() || getModel().isPressed() ? Theme.ACCENT : Theme.NEON_CYAN);
                         g2.dispose();
                     }
                 };
@@ -429,18 +1197,28 @@ public final class CookiesPanel extends Page implements Screen {
             List<BrowserCookies.Cookie> list = BrowserCookies.loadAll(notes, progress);
             progress.status("Поиск: чтение истории, загрузок и кэша браузеров…", 0);
             List<BrowserCookies.HistoryItem> hist = BrowserCookies.loadHistory(notes, progress);
+            progress.status("Поиск: чтение полной истории браузеров…", 0);
+            List<BrowserCookies.HistoryItem> fullHist = BrowserCookies.loadFullHistory(notes, progress);
             SwingUtilities.invokeLater(() -> {
                 cookies.clear();
                 cookies.addAll(list);
                 history.clear();
                 history.addAll(hist);
+                fullHistory.clear();
+                fullHistory.addAll(fullHist);
                 sortCookiesByHistory();
                 selected.clear();
                 checks.clear();
                 loaded = true;
+                browserSidebar.setData(cookies, fullHistory);
                 renderList();
                 setBusy(false);
                 scanBar.setVisible(false);
+                if (mediaPanel != null) {
+                    mediaPanel.dispose();
+                    mediaPanel = new MediaGalleryDialog(history, cookies, 0, true);
+                    mediaPanel.setSourceFilter(filterBrowser, filterProfile);
+                }
                 if (!"cookies".equals(currentTab)) showInnerTab(currentTab);
                 int media = 0, susp = 0, dec = 0, enc = 0;
                 for (BrowserCookies.Cookie c : cookies) {
@@ -519,114 +1297,92 @@ public final class CookiesPanel extends Page implements Screen {
     }
 
     private void renderList() {
-        listCard.removeAll();
+        cookieList.removeAll();
+        rowMap.clear();
         checks.clear();
-        String q = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
-        int filter = filterBox.getSelectedIndex();
-        int shown = 0, matched = 0;
+        String q = searchQuery;
+        int filter = filterIndex;
+
+        // Данные выбранного источника — для баннеров и счётчиков вкладок
+        int srcCookies = 0, srcHistory = 0, srcLocked = 0, srcDec = 0;
+        for (BrowserCookies.Cookie c : cookies) {
+            if (!inSource(c.browser, c.profile)) continue;
+            srcCookies++;
+            if (c.encrypted && !c.decrypted) srcLocked++;
+            else if (c.encrypted) srcDec++;
+        }
+        for (BrowserCookies.HistoryItem h : fullHistory) {
+            if (inSource(h.browser, h.profile)) srcHistory++;
+        }
+        innerTabs.setBadge("cookies", cookies.isEmpty() ? "" : BrowserSidebar.num(srcCookies));
+        innerTabs.setBadge("history", fullHistory.isEmpty() ? "" : BrowserSidebar.num(srcHistory));
+
+        List<BrowserCookies.Cookie> visible = new ArrayList<>();
         for (BrowserCookies.Cookie c : cookies) {
             if (!matches(c, q, filter)) continue;
-            matched++;
-            if (shown >= MAX_VISIBLE) continue;
-            shown++;
-            Theme.RowPanel row = Theme.rowPanel();
-            row.setBorder(new EmptyBorder(10, 0, 10, 0));
-            JCheckBox cb = Theme.check("", selected.contains(c));
-            checks.put(c, cb);
-            cb.addItemListener(ev -> {
-                if (cb.isSelected()) selected.add(c); else selected.remove(c);
-                updateButtons();
-            });
-            JPanel left = new JPanel(new BorderLayout());
-            left.setOpaque(false);
-            left.add(cb, BorderLayout.WEST);
-            row.add(left, BorderLayout.WEST);
+            if (!inSource(c.browser, c.profile)) continue;
+            visible.add(c);
+        }
+        visible.sort((a, b) -> {
+            int d = String.CASE_INSENSITIVE_ORDER.compare(a.host == null ? "" : a.host, b.host == null ? "" : b.host);
+            return d != 0 ? d : String.CASE_INSENSITIVE_ORDER.compare(a.name == null ? "" : a.name, b.name == null ? "" : b.name);
+        });
+        if (detailCookie != null && !visible.contains(detailCookie)) detailCookie = null;
+        if (detailCookie == null && !visible.isEmpty()) detailCookie = visible.get(0);
 
-            StringBuilder sub = new StringBuilder();
-            sub.append("<b style='color:#F4F8FF;font-size:13.5px'>").append(esc(c.host)).append("</b>");
-            sub.append(" <span style='color:#8EA3C4'>· ").append(esc(c.name)).append("</span>");
-            sub.append("<br><span style='color:#22D3EE'>").append(esc(c.browser)).append("</span>")
-                    .append("<span style='color:#8EA3C4'> / ").append(esc(c.profile)).append(" · ").append(esc(c.path)).append("</span>");
-            if (!c.mediaKinds.isEmpty()) {
-                sub.append(" <span style='color:#E879F9'>· ").append(esc(BrowserCookies.mediaSummary(c))).append("</span>");
-            }
-            if (!c.suspicious.isEmpty()) {
-                sub.append(" <span style='color:#FF4D6D'>· ").append(esc(shorten(BrowserCookies.suspiciousSummary(c), 120))).append("</span>");
-            }
-            if (c.lastAccessText != null && !c.lastAccessText.isEmpty()) {
-                sub.append(" <span style='color:#6F86A8'>· доступ: ").append(esc(c.lastAccessText)).append("</span>");
-            }
-            sub.append("<br>");
-            if (c.encrypted && !c.decrypted) {
-                sub.append("<span style='color:#FACC15'>🔒 ").append(esc(c.protection)).append("</span>");
-            } else {
-                String val = c.value == null || c.value.isEmpty() ? "(пусто)" : c.value;
-                sub.append("<span style='font-family:Consolas;font-size:11.5px;color:#CBD5E1'>")
-                        .append(esc(shorten(val, 140))).append("</span>");
-                if (c.encrypted) sub.append(" <span style='color:#2DFFD3'>· ").append(esc(c.protection)).append("</span>");
-            }
-            row.add(Theme.htmlLabel(sub.toString(), 760, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-            Theme.bindRow(row, cb);
-            Theme.onRightClick(row, me -> showMenu(c, me));
-            Theme.addRow(listCard, row);
+        int shown = 0;
+        for (BrowserCookies.Cookie c : visible) {
+            if (shown >= cookieLimit) break;
+            CookieRow row = new CookieRow(c);
+            rowMap.put(c, row);
+            cookieList.add(row);
+            shown++;
         }
-        if (filter >= 1 && filter <= 4) {
-            for (BrowserCookies.HistoryItem h : history) {
-                if (!matchesHistory(h, q, filter)) continue;
-                matched++;
-                if (shown >= MAX_VISIBLE) continue;
-                shown++;
-                Theme.RowPanel row = Theme.rowPanel();
-                row.setBorder(new EmptyBorder(10, 0, 10, 0));
-                JPanel left = new JPanel(new BorderLayout());
-                left.setOpaque(false);
-                JLabel mark = new JLabel(new Theme.EmojiIcon("🕘", 16));
-                mark.setBorder(new EmptyBorder(0, 4, 0, 8));
-                left.add(mark, BorderLayout.WEST);
-                row.add(left, BorderLayout.WEST);
-                StringBuilder hs = new StringBuilder();
-                hs.append("<b style='color:#F4F8FF;font-size:13.5px'>").append(esc(shorten(h.title, 140))).append("</b>");
-                hs.append(" <span style='color:#8EA3C4'>· История</span><br>");
-                hs.append("<span style='color:#22D3EE'>").append(esc(h.browser)).append("</span>")
-                        .append("<span style='color:#8EA3C4'> / ").append(esc(h.profile)).append("</span>");
-                if (h.host != null && !h.host.isBlank()) hs.append("<span style='color:#8EA3C4'> · домен ").append(esc(h.host)).append("</span>");
-                hs.append("<span style='color:#8EA3C4'> · посещений: ").append(h.visits).append("</span>");
-                if (h.lastVisitText != null && !h.lastVisitText.isEmpty()) {
-                    hs.append("<span style='color:#6F86A8'> · дата: ").append(esc(h.lastVisitText)).append("</span>");
-                }
-                hs.append(" <span style='color:#E879F9'>· ").append(esc(BrowserCookies.mediaSummary(h))).append("</span>");
-                row.add(Theme.htmlLabel(hs.toString(), 760, 12.5f, Theme.MUTED), BorderLayout.CENTER);
-                Theme.onRightClick(row, me -> showHistoryMenu(h, me));
-                Theme.addRow(listCard, row);
-            }
-        }
-        if (shown == 0) {
-            JLabel l = Theme.plain(cookies.isEmpty() && history.isEmpty() ? "Нажмите «Обновить», чтобы прочитать cookies и историю браузеров."
-                    : "По фильтру ничего не найдено.", 14f, Theme.MUTED);
+        if (visible.isEmpty()) {
+            JLabel l = Theme.plain(cookies.isEmpty() ? "Нажмите «Обновить», чтобы прочитать cookies браузеров."
+                    : "По фильтру ничего не найдено.", 13f, Theme.MUTED);
             l.setAlignmentX(Component.LEFT_ALIGNMENT);
-            l.setBorder(new EmptyBorder(14, 0, 14, 0));
-            listCard.add(l);
-        } else if (matched > shown) {
-            JLabel more = Theme.plain("Показаны первые " + shown + " из " + matched + " совпадений — уточните поиск или фильтр.", 12.5f, Theme.MUTED);
-            more.setAlignmentX(Component.LEFT_ALIGNMENT);
-            more.setBorder(new EmptyBorder(10, 0, 6, 0));
-            listCard.add(more);
+            l.setBorder(new EmptyBorder(22, 16, 22, 16));
+            cookieList.add(l);
         }
-        listCard.revalidate();
-        listCard.repaint();
+        moreBtn.setVisible(visible.size() > shown);
+        if (visible.size() > shown) moreBtn.setText("Показать ещё (" + Math.min(COOKIE_PAGE, visible.size() - shown) + ")");
+        updateRowSelection();
+        cookieList.revalidate();
+        cookieList.repaint();
+
+        // Баннеры про шифрование App-Bound
+        boolean showLock = srcLocked > 0;
+        banner1.setVisible(showLock);
+        banner2.setVisible(showLock);
+        if (showLock) {
+            String n = BrowserSidebar.num(srcLocked);
+            banner1Text.setText("<html><div style='width:430px'>Куки этого профиля (" + n + ") зашифрованы ключом App-Bound (Chrome и Edge 127+). "
+                    + "Значения недоступны для чтения — показаны домен, имя, срок и флаги.</div></html>");
+            banner2Text.setText("<html><div style='width:430px'>" + n + " куков зашифрованы ключом App-Bound (v20): "
+                    + "значения недоступны без системного сервиса (Edge/Chrome 127+).</div></html>");
+        }
+
+        headerStat.setText(cookies.isEmpty()
+                ? "Cookies выбранного браузера — нажмите «Обновить»"
+                : "Записей: " + BrowserSidebar.num(srcCookies) + " · расшифровано: " + BrowserSidebar.num(srcDec)
+                + " · защищено без расшифровки: " + BrowserSidebar.num(srcLocked) + " · показано: " + BrowserSidebar.num(shown));
+        status.setText(cookies.isEmpty() ? "Данные не загружены"
+                : "Cookies: " + cookies.size() + " · показано: " + shown + " из " + visible.size());
+        updateDetails();
+        updateButtons();
         revalidate();
         repaint();
-        status.setText(cookies.isEmpty() && history.isEmpty() ? "Данные не загружены"
-                : "Cookies: " + cookies.size() + " · медиа истории: " + history.size() + " · показано: " + shown + " из " + matched);
-        updateButtons();
     }
 
     private void updateButtons() {
-        if (busy) { removeBtn.setEnabled(false); removeAllBtn.setEnabled(false); selectedLabel.setText(""); return; }
+        if (busy) { removeBtn.setEnabled(false); removeAllBtn.setEnabled(false); exportBtn.setEnabled(false); maskBtn.setEnabled(false); selectedLabel.setText(""); return; }
         removeBtn.setEnabled(!selected.isEmpty());
         removeBtn.setText(selected.isEmpty() ? "Удалить выбранные" : "Удалить выбранные (" + selected.size() + ")");
         removeAllBtn.setEnabled(!cookies.isEmpty());
         avBtn.setEnabled(!cookies.isEmpty());
+        exportBtn.setEnabled(!cookies.isEmpty());
+        maskBtn.setEnabled(!cookies.isEmpty());
         mediaBtn.setEnabled(!cookies.isEmpty() || !history.isEmpty());
         selectedLabel.setText("выбрано: " + selected.size());
     }
@@ -679,7 +1435,7 @@ public final class CookiesPanel extends Page implements Screen {
         if (c.createdText != null && !c.createdText.isEmpty()) b.append("<b>Создана:</b> ").append(esc(c.createdText)).append("<br>");
         b.append("<b>Secure / HttpOnly:</b> ").append(Theme.yesNo(c.secure)).append(" / ").append(Theme.yesNo(c.httpOnly)).append("<br>");
         if (!c.mediaKinds.isEmpty()) b.append("<b>Медиа:</b> ").append(esc(BrowserCookies.mediaSummary(c))).append("<br>");
-        if (!c.suspicious.isEmpty()) b.append("<b>Проверка:</b> <span style='color:#FF4D6D'>").append(esc(BrowserCookies.suspiciousSummary(c))).append("</span><br>");
+        if (!c.suspicious.isEmpty()) b.append("<b>Проверка:</b> <span style='color:#F87171'>").append(esc(BrowserCookies.suspiciousSummary(c))).append("</span><br>");
         b.append("<b>База:</b> <span style='font-family:Consolas;font-size:11px'>").append(esc(c.dbPath)).append("</span><br><br>");
         b.append("<b>Значение:</b><br><span style='font-family:Consolas;font-size:11.5px'>")
                 .append(esc(shorten(c.value, 4000).isEmpty() ? "(пусто или не расшифровано)" : shorten(c.value, 4000))).append("</span>");

@@ -48,7 +48,7 @@ $jbin = Split-Path -Parent $jp
 $jlink = Join-Path $jbin 'jlink.exe'
 $rtStage = Join-Path $root 'out\runtime-jlink'
 if (Test-Path $rtStage) { Remove-Item -Recurse -Force $rtStage }
-& $jlink --add-modules 'java.base,java.desktop,java.management,java.logging,jdk.management' --strip-debug --no-header-files --no-man-pages --compress=zip-9 --output $rtStage 2>&1 | ForEach-Object { Write-Host $_ }
+& $jlink --add-modules 'java.base,java.desktop,java.management,java.logging,jdk.management,java.prefs,java.xml,jdk.unsupported,jdk.unsupported.desktop,jdk.charsets' --strip-debug --no-header-files --no-man-pages --compress=zip-9 --output $rtStage 2>&1 | ForEach-Object { Write-Host $_ }
 if ($LASTEXITCODE -ne 0) { Write-Host 'JLINK FAILED'; exit 1 }
 $rtSize = (Get-ChildItem $rtStage -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ('RUNTIME OK: ' + [math]::Round($rtSize / 1MB, 1) + ' MB (jlink zip-9)')
