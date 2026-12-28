@@ -142,6 +142,14 @@ public final class TraySupport {
         });
     }
 
+    /** Открыть мастер проверки установщика из уведомления о новом файле (окно PC Care восстанавливается). */
+    public static void checkInstaller(java.io.File file) {
+        if (file == null || !file.isFile()) return;
+        restore();
+        MainFrame f = frame;
+        if (f != null) SwingUtilities.invokeLater(() -> f.checkInstaller(file));
+    }
+
     /** Штатный выход из PC Care (в том числе из меню трея). */
     public static void exit() {
         if (overlay != null) {

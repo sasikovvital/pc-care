@@ -35,6 +35,8 @@ public final class Main {
         try { InstallWatcher.start(); } catch (Throwable ignored) {}
         // фоновый PUA-монитор: новые нежелательные программы, автозагрузка и установщики
         try { GuardMonitor.start(); } catch (Throwable ignored) {}
+        // наблюдение за «Загрузками» и рабочим столом: новый установщик — карточка с предложением проверить
+        try { InstallerFolderWatch.start(); } catch (Throwable ignored) {}
         boolean background = false;
         if (args != null) {
             for (String a : args) {
