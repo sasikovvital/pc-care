@@ -2,6 +2,19 @@
 
 ## 1.1.0 — 28.12.2026
 
+### Стресс-тест настоящей песочницы PCCareSandbox (28.12.2026)
+- Добавлена программа `tests\java\SandboxBoxStressTest.java` и запускатор `tests\run-stress-box.ps1`: 5 шагов — 20, 40, 60, 80, 100 потоков, каждый запускает «установщик» **в реальный ящик Sandboxie `PCCareSandbox`** через `Start.exe /box:PCCareSandbox` (та же команда, что делает `SandboxBridge.launchInBox`, но без PowerShell-обёртки).
+- «Установщик» — безобидный `tests\helpers\stress-sleep.cs` (компилируется в `stress-sleep.exe` через csc: спит 120 с, без окна), копируется под именами `setup_*.exe`.
+- Перед тестом поднимается портативный Sandboxie (`SandboxBridge.preparePortableSandboxie`; при запуске без прав администратора Windows показывает UAC — нужно подтвердить). Тест копирует `av\sandboxie` в изолированный `PCCare_HOME` (`out\tests-home\SandboxBoxStressTest`), после шага завершает процессы ящика и чистит его (`clearSandboxieBox`), по окончании выходим — elevated-наблюдатель снимает службы SbieSvc/SbieDrv и удаляет тестовый ящик.
+- Прогревочная проверка: `warmup_in_box=1 box_pids=4`.
+- Результаты прогона (колонки `STEP;THREADS;START_OK;IN_BOX;OUTSIDE;MISSING;TIME_MS`):
+  - 20: 20;20;20;0;0; 1283 мс
+  - 40: 40;40;40;0;0; 2031 мс
+  - 60: 60;60;60;0;0; 3663 мс
+  - 80: 80;80;80;0;0; 3939 мс
+  - 100: 100;100;100;0;0; 4850 мс
+  - Итого: запущено 300, **в песочнице 300, мимо песочницы 0, не появилось 0**, `SANDBOX_BOX_STRESS_TEST=OK`. После теста служба `SbieSvc` удалена, ящик `PCCareSandbox` удалён — система чистая.
+
 ### Стресс-тест перехвата установщиков (28.12.2026)
 - Добавлена программа нагрузочного теста `tests\java\SandboxStressTest.java` и запускатор `tests\run-stress.ps1`: 5 шагов — 20, 40, 60, 80, 100 одновременно запускаемых «установщиков» (безопасные копии `PING.EXE` с именами `setup_*.exe` во временной папке).
 - В `InstallWatcher` добавлен режим нагрузочного перехвата (`setStressInterceptOnly` / `stressInterceptedCount`): перехват = остановка процесса (тот же `killTree`, что делает авто-песочница перед отправкой в Sandboxie, но без GUI-сценария песочницы).
